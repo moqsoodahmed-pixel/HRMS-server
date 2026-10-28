@@ -281,14 +281,23 @@ router.patch('/performance-reviews/:id/complete', authenticate, authorize(...PER
 router.delete('/performance-reviews/:id', authenticate, authorize(...PERF), perfC.deleteReview);
 
 // ─── Exit requests ───────────────────────────────────────────────────────────
-router.post('/exit-requests/me', authenticate, requireOnboardingApproved(), exitC.createExitRequest);
+router.post('/exit-requests/me', authenticate, requireOnboardingApproved(), upload.single('resignationLetter'), exitC.createExitRequest);
 router.get('/exit-requests/me', authenticate, requireOnboardingApproved(), exitC.getMyExitRequests);
 router.patch('/exit-requests/me/:id/cancel', authenticate, requireOnboardingApproved(), exitC.cancelExitRequest);
-router.get('/exit-requests', authenticate, authorize(...HR_MANAGER), exitC.listExitRequests);
-router.get('/exit-requests/:id', authenticate, authorize(...HR_MANAGER), exitC.getExitRequest);
-router.patch('/exit-requests/:id/approve', authenticate, authorize(...HR), exitC.approveExitRequest);
-router.patch('/exit-requests/:id/reject', authenticate, authorize(...HR), exitC.rejectExitRequest);
+router.get('/exit-requests', authenticate, authorize(...HR_MANAGER, 'IT_HEAD', 'FINANCE'), exitC.listExitRequests);
+router.get('/exit-requests/:id', authenticate, authorize(...HR_MANAGER, 'IT_HEAD', 'FINANCE'), exitC.getExitRequest);
+router.patch('/exit-requests/:id/review-stage', authenticate, authorize(...HR_MANAGER), exitC.reviewApprovalStage);
+router.patch('/exit-requests/:id/checklist-item', authenticate, authorize(...HR, 'IT_HEAD', 'FINANCE'), exitC.updateChecklistItem);
+router.patch('/exit-requests/:id/asset-return', authenticate, authorize(...HR, 'IT_HEAD'), exitC.updateAssetReturn);
+router.post('/exit-requests/:id/asset-reminder', authenticate, authorize(...HR, 'IT_HEAD'), exitC.sendAssetReminder);
+router.patch('/exit-requests/:id/fnf/calculate', authenticate, authorize(...HR, 'FINANCE'), exitC.calculateOrUpdateFNF);
+router.patch('/exit-requests/:id/fnf/approve', authenticate, authorize(...HR, 'FINANCE'), exitC.approveFNF);
+router.patch('/exit-requests/:id/fnf/record-payment', authenticate, authorize(...HR, 'FINANCE'), exitC.recordFNFPayment);
 router.patch('/exit-requests/:id/complete', authenticate, authorize(...HR), exitC.completeExitRequest);
+router.get('/exit-requests/:id/documents/:docType', authenticate, exitC.downloadExitDocument);
+// Backward compatibility aliases
+router.patch('/exit-requests/:id/approve', authenticate, authorize(...HR), exitC.reviewApprovalStage);
+router.patch('/exit-requests/:id/reject', authenticate, authorize(...HR), exitC.reviewApprovalStage);
 
 // ─── Organization settings ───────────────────────────────────────────────────
 router.get('/settings', authenticate, authorize(), orgC.getSettings);
