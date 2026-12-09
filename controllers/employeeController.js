@@ -121,7 +121,7 @@ const getEmployees = async (req, res, next) => {
             sort = 'employeeCode', sortDir = 'asc', includeArchived,
         } = req.query;
 
-        const query = {};
+        const query = { organization: req.organizationId };
         query.isArchived = includeArchived === 'true' ? { $in: [true, false] } : false;
         if (search) {
             query.$or = [
@@ -173,7 +173,7 @@ const getEmployee = async (req, res, next) => {
             const allowed = scope === null ? [] : (scope.$in ? scope.$in.map(String) : [String(scope)]);
             if (!allowed.includes(String(id))) throw new errorHandler_1.AppError('Access denied', 403, 'FORBIDDEN');
         }
-        const employee = await Employee_1.Employee.findById(id)
+        const employee = await Employee_1.Employee.findOne({ _id: id, organization: req.organizationId })
             .populate('manager', 'fullName employeeCode designation')
             .populate('user', 'email role isActive lastLogin');
         if (!employee) throw new errorHandler_1.AppError('Employee not found', 404, 'NOT_FOUND');
@@ -242,7 +242,7 @@ const updateEmployee = async (req, res, next) => {
         const { id } = req.params;
         (0, helpers_1.assertObjectId)(id, 'employee id');
         const data = employeeSchema.partial().parse(req.body);
-        const employee = await Employee_1.Employee.findById(id);
+        const employee = await Employee_1.Employee.findOne({ _id: id, organization: req.organizationId });
         if (!employee) throw new errorHandler_1.AppError('Employee not found', 404, 'NOT_FOUND');
 
         if (data.employeeCode && data.employeeCode !== employee.employeeCode) {
@@ -351,7 +351,7 @@ const archiveEmployee = async (req, res, next) => {
     try {
         const { id } = req.params;
         (0, helpers_1.assertObjectId)(id, 'employee id');
-        const employee = await Employee_1.Employee.findById(id);
+        const employee = await Employee_1.Employee.findOne({ _id: id, organization: req.organizationId });
         if (!employee) throw new errorHandler_1.AppError('Employee not found', 404, 'NOT_FOUND');
         if (employee.isArchived) throw new errorHandler_1.AppError('This employee is already archived', 400, 'ALREADY_ARCHIVED');
 
@@ -383,7 +383,7 @@ const deleteEmployee = async (req, res, next) => {
     try {
         const { id } = req.params;
         (0, helpers_1.assertObjectId)(id, 'employee id');
-        const employee = await Employee_1.Employee.findById(id);
+        const employee = await Employee_1.Employee.findOne({ _id: id, organization: req.organizationId });
         if (!employee) throw new errorHandler_1.AppError('Employee not found', 404, 'NOT_FOUND');
 
         const reports = await Employee_1.Employee.countDocuments({ manager: id, isArchived: false });
@@ -421,7 +421,7 @@ const changeEmployeePassword = async (req, res, next) => {
         if (!newPassword || newPassword.length < 8) {
             throw new errorHandler_1.AppError('Password must be at least 8 characters', 400, 'VALIDATION');
         }
-        const employee = await Employee_1.Employee.findById(id);
+        const employee = await Employee_1.Employee.findOne({ _id: id, organization: req.organizationId });
         if (!employee) throw new errorHandler_1.AppError('Employee not found', 404, 'NOT_FOUND');
         if (!employee.user) throw new errorHandler_1.AppError('This employee has no login account', 400, 'NO_USER');
 
@@ -444,7 +444,7 @@ const uploadPhoto = async (req, res, next) => {
     try {
         const { id } = req.params;
         (0, helpers_1.assertObjectId)(id, 'employee id');
-        const employee = await Employee_1.Employee.findById(id);
+        const employee = await Employee_1.Employee.findOne({ _id: id, organization: req.organizationId });
         if (!employee) throw new errorHandler_1.AppError('Employee not found', 404, 'NOT_FOUND');
         if (!req.file) throw new errorHandler_1.AppError('No file was uploaded', 400, 'NO_FILE');
         if (!matchesDeclaredType(req.file.buffer, req.file.mimetype)) {
@@ -522,12 +522,12 @@ const getFilterOptions = async (req, res, next) => {
         // scope (e.g. an EMPLOYEE or IT_HEAD listing the whole company via this
         // dropdown) — restrict it the same way the employee list itself is.
         const { scope } = await (0, helpers_1.resolveEmployeeScope)(req.user);
-        const managerQuery = { isArchived: false, status: { $ne: 'INACTIVE' } };
+        const managerQuery = { organization: req.organizationId, isArchived: false, status: { $ne: 'INACTIVE' } };
         if (scope !== undefined) managerQuery._id = scope === null ? { $in: [] } : scope;
 
         const [departments, designations, managers] = await Promise.all([
-            Employee_1.Employee.distinct('department', { isArchived: false }),
-            Employee_1.Employee.distinct('designation', { isArchived: false }),
+            Employee_1.Employee.distinct('department', { organization: req.organizationId, isArchived: false }),
+            Employee_1.Employee.distinct('designation', { organization: req.organizationId, isArchived: false }),
             Employee_1.Employee.find(managerQuery)
                 .select('fullName employeeCode designation department')
                 .sort({ fullName: 1 })

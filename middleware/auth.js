@@ -58,6 +58,10 @@ const authenticate = async (req, res, next) => {
             return;
         }
         const orgId = account.role === 'MASTER_ADMIN' ? null : (account.organization ? String(account.organization) : null);
+        if (account.role !== 'MASTER_ADMIN' && !orgId) {
+            res.status(403).json({ error: { code: 'TENANT_REQUIRED', message: 'Your account is not assigned to an organization.' } });
+            return;
+        }
         if (account.role !== 'MASTER_ADMIN') {
             const pSettings = await PlatformSettings.findOne({ key: 'global' }).select('maintenanceMode').lean();
             if (pSettings?.maintenanceMode?.enabled) {

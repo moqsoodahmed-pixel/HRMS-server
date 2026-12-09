@@ -63,6 +63,7 @@ function tenantPlugin(schema) {
     'findOne',
     'countDocuments',
     'estimatedDocumentCount',
+    'distinct',
     'findOneAndUpdate',
     'findOneAndDelete',
     'updateOne',
@@ -76,12 +77,15 @@ function tenantPlugin(schema) {
   for (const hook of queryHooks) {
     schema.pre(hook, function preQueryTenant(next) {
       const ctx = getTenantContext();
-      if (!ctx || ctx.bypass || !ctx.organizationId) {
+      if (!ctx || ctx.bypass) {
         return next();
       }
       const opts = typeof this.getOptions === 'function' ? this.getOptions() : {};
       if (opts && opts.skipTenantScope) {
         return next();
+      }
+      if (!ctx.organizationId) {
+        return next(new Error('Tenant organization context is required'));
       }
       const oid = new mongoose.Types.ObjectId(ctx.organizationId);
       // Always enforce the active tenant boundary — overwrite any caller-supplied organization filter
@@ -107,22 +111,24 @@ function tenantPlugin(schema) {
 
   schema.pre('aggregate', function preAggregateTenant(next) {
     const ctx = getTenantContext();
-    if (!ctx || ctx.bypass || !ctx.organizationId) {
+    if (!ctx || ctx.bypass) {
       return next();
     }
     if (this.options && this.options.skipTenantScope) {
       return next();
     }
+    if (!ctx.organizationId) {
+      return next(new Error('Tenant organization context is required'));
+    }
+    const oid = new mongoose.Types.ObjectId(ctx.organizationId);
     const pipeline = this.pipeline();
     const first = pipeline[0];
-    if (first && first.$match && first.$match.organization !== undefined) {
-      return next();
-    }
     if (first && first.$geoNear) {
+      pipeline.splice(1, 0, { $match: { organization: oid } });
       return next();
     }
     pipeline.unshift({
-      $match: { organization: new mongoose.Types.ObjectId(ctx.organizationId) },
+      $match: { organization: oid },
     });
     next();
   });
