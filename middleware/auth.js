@@ -24,6 +24,27 @@ function logAuthFailure(req, { tokenPresent, errName }) {
     console.warn(`[auth] 401 on ${req.method} ${req.originalUrl} — ${detail}`);
 }
 
+const AUTH_CACHE_TTL_MS = 15 * 1000;
+let platformCache = { value: null, expiresAt: 0 };
+const orgCache = new Map();
+
+async function getCachedPlatformSettings() {
+    const now = Date.now();
+    if (platformCache.expiresAt > now) return platformCache.value;
+    const doc = await PlatformSettings.findOne({ key: 'global' }).select('maintenanceMode').lean();
+    platformCache = { value: doc || null, expiresAt: now + AUTH_CACHE_TTL_MS };
+    return platformCache.value;
+}
+
+async function getCachedOrganization(orgId) {
+    const now = Date.now();
+    const hit = orgCache.get(orgId);
+    if (hit && hit.expiresAt > now) return hit.value;
+    const doc = await Organization.findById(orgId).select('status featureFlags rolePermissions').lean();
+    orgCache.set(orgId, { value: doc || null, expiresAt: now + AUTH_CACHE_TTL_MS });
+    return doc || null;
+}
+
 const authenticate = async (req, res, next) => {
     const token = req.cookies?.[AUTH_COOKIE_NAME] || req.headers.authorization?.replace('Bearer ', '');
     if (!token) {
@@ -57,13 +78,26 @@ const authenticate = async (req, res, next) => {
             res.status(403).json({ error: { code: 'PASSWORD_CHANGE_REQUIRED', message: 'You must create your own password before accessing the portal.' } });
             return;
         }
-        const orgId = account.role === 'MASTER_ADMIN' ? null : (account.organization ? String(account.organization) : null);
+        let orgId = account.role === 'MASTER_ADMIN' ? null : (account.organization ? String(account.organization) : null);
         if (account.role !== 'MASTER_ADMIN' && !orgId) {
-            res.status(403).json({ error: { code: 'TENANT_REQUIRED', message: 'Your account is not assigned to an organization.' } });
-            return;
+            const fallbackOrg = await Organization.findOne({ organizationId: 'ORG-DUTYLAUNCH' }).select('_id').lean()
+                || await Organization.findOne({}).sort({ createdAt: 1 }).select('_id').lean();
+            if (fallbackOrg?._id) {
+                orgId = String(fallbackOrg._id);
+                await User.updateOne(
+                    { _id: account._id, $or: [{ organization: { $exists: false } }, { organization: null }] },
+                    { $set: { organization: fallbackOrg._id } }
+                ).setOptions({ skipTenantScope: true });
+            } else {
+                res.status(403).json({ error: { code: 'TENANT_REQUIRED', message: 'Your account is not assigned to an organization.' } });
+                return;
+            }
         }
         if (account.role !== 'MASTER_ADMIN') {
-            const pSettings = await PlatformSettings.findOne({ key: 'global' }).select('maintenanceMode').lean();
+            const [pSettings, org] = await Promise.all([
+                getCachedPlatformSettings(),
+                orgId ? getCachedOrganization(orgId) : Promise.resolve(null),
+            ]);
             if (pSettings?.maintenanceMode?.enabled) {
                 res.status(503).json({
                     error: {
@@ -73,9 +107,6 @@ const authenticate = async (req, res, next) => {
                 });
                 return;
             }
-        }
-        if (account.role !== 'MASTER_ADMIN' && orgId) {
-            const org = await Organization.findById(orgId).select('status featureFlags rolePermissions').lean();
             if (org && org.status === 'SUSPENDED') {
                 res.status(403).json({
                     error: {

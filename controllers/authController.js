@@ -76,22 +76,32 @@ const login = async (req, res, next) => {
             res.status(403).json({ error: { code: 'ACCOUNT_INACTIVE', message: 'Your account has been deactivated' } });
             return;
         }
-        let organizationDoc = null;
-        if (user.role !== 'MASTER_ADMIN' && user.organization) {
-            organizationDoc = await Organization.findById(user.organization)
-                .select('organizationId companyName companyLogo brandColor website hrEmail address country timezone currency workingDays workingHours holidayCalendar status subscriptionStatus plan featureFlags whiteLabelAddon branding rolePermissions customAppointmentTemplateConfigured')
-                .lean();
-            if (organizationDoc && organizationDoc.status === 'SUSPENDED') {
-                res.status(403).json({
-                    error: {
-                        code: 'ORG_SUSPENDED',
-                        message: 'Your organization account is currently suspended. Please contact platform support.',
-                    },
-                });
-                return;
+        let effectiveOrgId = user.role === 'MASTER_ADMIN' ? null : (user.organization ? String(user.organization) : null);
+        if (user.role !== 'MASTER_ADMIN' && !effectiveOrgId) {
+            const fallbackOrg = await Organization.findOne({ organizationId: 'ORG-DUTYLAUNCH' }).select('_id').lean()
+                || await Organization.findOne({}).sort({ createdAt: 1 }).select('_id').lean();
+            if (fallbackOrg?._id) {
+                effectiveOrgId = String(fallbackOrg._id);
+                user.organization = fallbackOrg._id;
             }
         }
-        const isValid = await bcryptjs_1.default.compare(password, user.password);
+        const [organizationDoc, isValid] = await Promise.all([
+            (user.role !== 'MASTER_ADMIN' && effectiveOrgId)
+                ? Organization.findById(effectiveOrgId)
+                    .select('organizationId companyName companyLogo brandColor website hrEmail address country timezone currency workingDays workingHours holidayCalendar status subscriptionStatus plan featureFlags whiteLabelAddon branding rolePermissions customAppointmentTemplateConfigured')
+                    .lean()
+                : Promise.resolve(null),
+            bcryptjs_1.default.compare(password, user.password),
+        ]);
+        if (organizationDoc && organizationDoc.status === 'SUSPENDED') {
+            res.status(403).json({
+                error: {
+                    code: 'ORG_SUSPENDED',
+                    message: 'Your organization account is currently suspended. Please contact platform support.',
+                },
+            });
+            return;
+        }
         if (!isValid) {
             user.failedLoginAttempts += 1;
             if (user.failedLoginAttempts >= 5) {
@@ -106,21 +116,23 @@ const login = async (req, res, next) => {
         // any) once here — reused both for the device/location/ABAC check
         // below and for the response payload further down, replacing what
         // was previously a second, separate query for the same document.
-        const orgIdStr = user.role === 'MASTER_ADMIN' ? null : (user.organization ? String(user.organization) : null);
-        const employee = (user.role !== 'MASTER_ADMIN' && user.employee && orgIdStr)
-            ? await runWithTenant(orgIdStr, user.role, () => Employee_1.Employee.findById(user.employee).select('fullName employeeCode designation department officialEmail employmentType status noticePeriodDays profilePhoto onboardingStatus onboardingStep onboardingRejectionReason'))
-            : null;
-
+        const orgIdStr = effectiveOrgId;
+        let employee = null;
+        let securitySettings = {};
         if (user.role !== 'MASTER_ADMIN') {
-            let securitySettings = {};
-            if (orgIdStr) {
-                try {
-                    const settingsDoc = await runWithTenant(orgIdStr, user.role, () => getOrCreateSettings(orgIdStr));
-                    securitySettings = settingsDoc?.security || {};
-                } catch (settingsErr) {
-                    console.warn('[auth] Could not load OrgSettings during login:', settingsErr.message);
-                }
-            }
+            const [empDoc, settingsDoc] = await Promise.all([
+                (user.employee && orgIdStr)
+                    ? runWithTenant(orgIdStr, user.role, () => Employee_1.Employee.findById(user.employee).select('fullName employeeCode designation department officialEmail employmentType status noticePeriodDays profilePhoto onboardingStatus onboardingStep onboardingRejectionReason'))
+                    : Promise.resolve(null),
+                orgIdStr
+                    ? runWithTenant(orgIdStr, user.role, () => getOrCreateSettings(orgIdStr)).catch((settingsErr) => {
+                        console.warn('[auth] Could not load OrgSettings during login:', settingsErr.message);
+                        return null;
+                    })
+                    : Promise.resolve(null),
+            ]);
+            employee = empDoc;
+            securitySettings = settingsDoc?.security || {};
             const access = orgIdStr
                 ? await runWithTenant(orgIdStr, user.role, () => evaluateLoginAccess({ role: user.role, employee, req, location: location || null, settings: securitySettings }))
                 : await evaluateLoginAccess({ role: user.role, employee, req, location: location || null, settings: securitySettings });
@@ -190,7 +202,7 @@ const login = async (req, res, next) => {
         const { expiresIn, maxAge: cookieMaxAge } = rememberMe ? remember : session;
         const token = jsonwebtoken_1.default.sign({ userId: user._id.toString(), role: user.role, email: user.email, organization: orgIdStr }, process.env.JWT_SECRET, { expiresIn });
         res.cookie(cookieConfig_1.AUTH_COOKIE_NAME, token, (0, cookieConfig_1.getAuthCookieOptions)({ maxAge: cookieMaxAge }));
-        await runWithTenant(orgIdStr, user.role, () => auditService_1.auditService.log(req, { action: 'LOGIN', module: 'AUTH', recordId: user._id.toString(), recordLabel: email }));
+        void runWithTenant(orgIdStr, user.role, () => auditService_1.auditService.log(req, { action: 'LOGIN', module: 'AUTH', recordId: user._id.toString(), recordLabel: email })).catch(() => {});
         res.json({
             data: {
                 user: { id: user._id, email: user.email, role: user.role, organization: orgIdStr },
