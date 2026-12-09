@@ -274,18 +274,24 @@ const createOrganization = async (req, res, next) => {
 
       // Provision OrgSettings, default LeaveTypes, and default PayslipTemplate inside new tenant
       await runWithTenant(org._id, 'COMPANY_SUPER_ADMIN', async () => {
-        await OrgSettings.create({
-          organization: org._id,
-          singletonKey: 'default',
-          organization_info: undefined,
-          attendance: { workStartTime: '09:30', workEndTime: '18:30', lateThresholdMinutes: 15, breakDurationMinutes: 60 },
-        });
-        await LeaveType.insertMany([
-          { organization: org._id, name: 'Casual Leave', code: 'CL', maxDaysPerYear: 12, isPaid: true, isActive: true },
-          { organization: org._id, name: 'Sick Leave', code: 'SL', maxDaysPerYear: 12, isPaid: true, isActive: true },
-          { organization: org._id, name: 'Earned Leave', code: 'EL', maxDaysPerYear: 15, isPaid: true, isCarryForward: true, maxCarryForwardDays: 30, isActive: true },
-        ]);
-        await ensureDefaultPayslipTemplate(org);
+        try {
+          await OrgSettings.create({
+            organization: org._id,
+            singletonKey: 'default',
+            organization_info: undefined,
+            attendance: { workStartTime: '09:30', workEndTime: '18:30', lateThresholdMinutes: 15, breakDurationMinutes: 60 },
+          });
+        } catch (e) { console.warn('[createOrganization] OrgSettings init skipped:', e.message); }
+        try {
+          await LeaveType.insertMany([
+            { organization: org._id, name: 'Casual Leave', code: 'CL', maxDaysPerYear: 12, isPaid: true, isActive: true },
+            { organization: org._id, name: 'Sick Leave', code: 'SL', maxDaysPerYear: 12, isPaid: true, isActive: true },
+            { organization: org._id, name: 'Earned Leave', code: 'EL', maxDaysPerYear: 15, isPaid: true, isCarryForward: true, maxCarryForwardDays: 30, isActive: true },
+          ]);
+        } catch (e) { console.warn('[createOrganization] LeaveType init skipped:', e.message); }
+        try {
+          await ensureDefaultPayslipTemplate(org);
+        } catch (e) { console.warn('[createOrganization] PayslipTemplate init skipped:', e.message); }
       });
 
       await auditService.log(req, {
@@ -300,7 +306,16 @@ const createOrganization = async (req, res, next) => {
     });
 
     res.status(201).json({ data: result });
-  } catch (err) { next(err); }
+  } catch (err) {
+    if (err?.code === 8000 || String(err?.message || '').includes('500 collections')) {
+      return next(new AppError(
+        'MongoDB Atlas Free Tier (M0) has reached its 500-collection count limit across all databases on the cluster (storage MB is separate). Drop unused collections/databases in MongoDB Atlas or upgrade your cluster.',
+        400,
+        'ATLAS_COLLECTION_LIMIT'
+      ));
+    }
+    next(err);
+  }
 };
 
 const { invalidateOrgCache } = require('../middleware/auth');

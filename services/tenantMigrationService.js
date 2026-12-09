@@ -119,6 +119,26 @@ async function runTenantBootstrapMigration() {
 
     await dropLegacyUniqueIndexes(db);
 
+    // If `organizations` does not exist yet (e.g. Atlas M0 500-collection cap),
+    // reclaim slots from empty (0-doc) unused collections in this database.
+    try {
+      const hasOrgs = await db.listCollections({ name: 'organizations' }).hasNext();
+      if (!hasOrgs) {
+        const existingCols = await db.listCollections({}, { nameOnly: true }).toArray();
+        const existingNames = new Set(existingCols.map((c) => c.name));
+        for (const colName of TENANT_COLLECTIONS) {
+          if (!existingNames.has(colName)) continue;
+          const cnt = await db.collection(colName).estimatedDocumentCount();
+          if (cnt === 0) {
+            await db.dropCollection(colName);
+            console.log(`[tenant-migration] Dropped empty collection ${colName} to free Atlas collection slot.`);
+          }
+        }
+      }
+    } catch (err) {
+      console.warn('[tenant-migration] Empty-collection cleanup skipped:', err.message);
+    }
+
     // 1. Ensure primary default organization exists
     let defaultOrg = await Organization.findOne({ organizationId: 'ORG-DUTYLAUNCH' });
     if (!defaultOrg) {
