@@ -107,13 +107,23 @@ const login = async (req, res, next) => {
         // below and for the response payload further down, replacing what
         // was previously a second, separate query for the same document.
         const orgIdStr = user.role === 'MASTER_ADMIN' ? null : (user.organization ? String(user.organization) : null);
-        const employee = (user.role !== 'MASTER_ADMIN' && user.employee)
+        const employee = (user.role !== 'MASTER_ADMIN' && user.employee && orgIdStr)
             ? await runWithTenant(orgIdStr, user.role, () => Employee_1.Employee.findById(user.employee).select('fullName employeeCode designation department officialEmail employmentType status noticePeriodDays profilePhoto onboardingStatus onboardingStep onboardingRejectionReason'))
             : null;
 
         if (user.role !== 'MASTER_ADMIN') {
-            const settingsDoc = await runWithTenant(orgIdStr, user.role, () => getOrCreateSettings(orgIdStr));
-            const access = await runWithTenant(orgIdStr, user.role, () => evaluateLoginAccess({ role: user.role, employee, req, location: location || null, settings: settingsDoc.security }));
+            let securitySettings = {};
+            if (orgIdStr) {
+                try {
+                    const settingsDoc = await runWithTenant(orgIdStr, user.role, () => getOrCreateSettings(orgIdStr));
+                    securitySettings = settingsDoc?.security || {};
+                } catch (settingsErr) {
+                    console.warn('[auth] Could not load OrgSettings during login:', settingsErr.message);
+                }
+            }
+            const access = orgIdStr
+                ? await runWithTenant(orgIdStr, user.role, () => evaluateLoginAccess({ role: user.role, employee, req, location: location || null, settings: securitySettings }))
+                : await evaluateLoginAccess({ role: user.role, employee, req, location: location || null, settings: securitySettings });
             if (!access.allowed) {
                 const device = classifyDevice(req);
                 await runWithTenant(orgIdStr, user.role, () => auditService_1.auditService.log(req, {

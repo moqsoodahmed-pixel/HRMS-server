@@ -14,7 +14,14 @@ function getTenantId() {
 }
 
 function runWithTenant(organizationId, role, fn) {
-  return tenantStorage.run({ organizationId: organizationId ? String(organizationId) : null, role }, fn);
+  return tenantStorage.run(
+    {
+      organizationId: organizationId ? String(organizationId) : null,
+      role,
+      bypass: role === 'MASTER_ADMIN',
+    },
+    fn
+  );
 }
 
 function runWithoutTenant(fn) {
