@@ -31,5 +31,6 @@ dailyReportSchema.index({ employee: 1, date: 1 }, { unique: true });
 dailyReportSchema.index({ status: 1 });
 dailyReportSchema.index({ date: -1 });
 dailyReportSchema.index({ employee: 1, date: -1 });
+dailyReportSchema.plugin(require('../middleware/tenant').tenantPlugin);
 
 exports.DailyReport = mongoose.model("DailyReport", dailyReportSchema);

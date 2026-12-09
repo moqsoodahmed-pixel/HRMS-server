@@ -654,6 +654,8 @@ async function seed() {
             assetRows.push({
                 assetCode: `DL-AST-${String(assetSeq++).padStart(4, '0')}`,
                 name: item.name,
+                company: 'DutyLaunch',
+                assetCategory: item.type,
                 type: item.type,
                 brand: item.brand,
                 model: item.model,

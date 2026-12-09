@@ -92,11 +92,13 @@ app.use('/api', routerObj);
 // Unknown API routes → JSON 404
 app.use('/api', notFound);
 
-// Serve static uploads (appointment letters, etc.)
+// Serve static uploads (appointment letters, branding assets, etc.)
 const uploadsDir = path.join(__dirname, 'uploads');
-if (fs.existsSync(uploadsDir)) {
-  app.use('/uploads', express.static(uploadsDir));
+if (!fs.existsSync(uploadsDir)) {
+  fs.mkdirSync(uploadsDir, { recursive: true });
 }
+app.use('/uploads', express.static(uploadsDir));
+app.use('/api/uploads', express.static(uploadsDir));
 
 // Serve the built React frontend
 const CLIENT_DIST = path.join(__dirname, '../HRMS-client/dist');

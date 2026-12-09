@@ -35,12 +35,13 @@ var __importStar = (this && this.__importStar) || (function () {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.Employee = void 0;
 const mongoose_1 = __importStar(require("mongoose"));
+const { tenantPlugin } = require("../middleware/tenant");
 const employeeSchema = new mongoose_1.Schema({
-    employeeCode: { type: String, required: true, unique: true, index: true },
+    employeeCode: { type: String, required: true, index: true },
     firstName: { type: String, required: true, trim: true },
     lastName: { type: String, required: true, trim: true },
     fullName: { type: String, required: true, trim: true },
-    officialEmail: { type: String, required: true, unique: true, lowercase: true, trim: true, index: true },
+    officialEmail: { type: String, required: true, lowercase: true, trim: true, index: true },
     personalEmail: { type: String, lowercase: true, trim: true },
     personalMobile: { type: String },
     officialMobile: { type: String },
@@ -118,5 +119,8 @@ const employeeSchema = new mongoose_1.Schema({
     // window (WORK_START_HOUR/WORK_END_HOUR) in attendanceController.js.
     shift: { type: mongoose_1.Schema.Types.ObjectId, ref: 'Shift' },
 }, { timestamps: true });
+employeeSchema.plugin(tenantPlugin);
+employeeSchema.index({ organization: 1, employeeCode: 1 }, { unique: true, sparse: true });
+employeeSchema.index({ organization: 1, officialEmail: 1 }, { unique: true, sparse: true });
 exports.Employee = mongoose_1.default.model('Employee', employeeSchema);
 //# sourceMappingURL=Employee.js.map

@@ -44,6 +44,17 @@ const notificationSchema = new mongoose_1.Schema({
     readAt: { type: Date },
     relatedModel: { type: String },
     relatedId: { type: mongoose_1.Schema.Types.ObjectId },
+    category: { type: String, default: 'SYSTEM_ALERT', index: true },
+    priority: { type: String, enum: ['LOW', 'NORMAL', 'HIGH', 'URGENT'], default: 'NORMAL', index: true },
+    channels: {
+        inApp: { type: Boolean, default: true },
+        email: { type: Boolean, default: false },
+        push: { type: Boolean, default: false },
+    },
+    scheduledFor: { type: Date },
+    status: { type: String, enum: ['SENT', 'SCHEDULED'], default: 'SENT', index: true },
+    isBroadcast: { type: Boolean, default: false },
+    sentBy: { type: mongoose_1.Schema.Types.ObjectId, ref: 'User' },
 }, { timestamps: true });
 notificationSchema.index({ user: 1, isRead: 1 });
 const auditLogSchema = new mongoose_1.Schema({
@@ -57,6 +68,9 @@ const auditLogSchema = new mongoose_1.Schema({
     newValue: { type: mongoose_1.Schema.Types.Mixed },
     ipAddress: { type: String },
     userAgent: { type: String },
+    browser: { type: String },
+    location: { type: mongoose_1.Schema.Types.Mixed },
+    status: { type: String, enum: ['SUCCESS', 'FAILURE'], default: 'SUCCESS', index: true },
 }, {
     timestamps: { createdAt: true, updatedAt: false },
 });
@@ -73,6 +87,8 @@ auditLogSchema.pre('findOneAndUpdate', function () {
 auditLogSchema.pre('deleteOne', function () {
     throw new Error('Audit logs are immutable');
 });
+notificationSchema.plugin(require('../middleware/tenant').tenantPlugin);
+auditLogSchema.plugin(require('../middleware/tenant').tenantPlugin);
 exports.Notification = mongoose_1.default.model('Notification', notificationSchema);
 exports.AuditLog = mongoose_1.default.model('AuditLog', auditLogSchema);
 //# sourceMappingURL=NotificationAudit.js.map

@@ -3,12 +3,14 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.changePassword = exports.resetPassword = exports.forgotPassword = exports.getMe = exports.logout = exports.login = void 0;
+exports.completeFirstLoginPassword = exports.changePassword = exports.resetPassword = exports.forgotPassword = exports.getMe = exports.logout = exports.login = void 0;
 const bcryptjs_1 = __importDefault(require("bcryptjs"));
 const jsonwebtoken_1 = __importDefault(require("jsonwebtoken"));
 const crypto_1 = __importDefault(require("crypto"));
 const User_1 = require("../models/User");
 const Employee_1 = require("../models/Employee");
+const { Organization } = require("../models/Organization");
+const { runWithTenant } = require("../middleware/tenant");
 const auditService_1 = require("../services/auditService");
 const emailService_1 = require("../services/emailService");
 const errorHandler_1 = require("../middleware/errorHandler");
@@ -51,7 +53,7 @@ const login = async (req, res, next) => {
         const user = await User_1.User.findOne({ email: email.toLowerCase() })
             .select('+password');
         if (!user) {
-            await auditService_1.auditService.log(req, { action: 'LOGIN_FAILED', module: 'AUTH', recordLabel: email });
+            await auditService_1.auditService.log(req, { action: 'LOGIN_FAILED', module: 'AUTH', recordLabel: email, status: 'FAILURE' });
             res.status(401).json({ error: { code: 'INVALID_CREDENTIALS', message: 'Invalid email or password' } });
             return;
         }
@@ -74,6 +76,21 @@ const login = async (req, res, next) => {
             res.status(403).json({ error: { code: 'ACCOUNT_INACTIVE', message: 'Your account has been deactivated' } });
             return;
         }
+        let organizationDoc = null;
+        if (user.role !== 'MASTER_ADMIN' && user.organization) {
+            organizationDoc = await Organization.findById(user.organization)
+                .select('organizationId companyName companyLogo brandColor website hrEmail address country timezone currency workingDays workingHours holidayCalendar status subscriptionStatus plan featureFlags whiteLabelAddon branding rolePermissions customAppointmentTemplateConfigured')
+                .lean();
+            if (organizationDoc && organizationDoc.status === 'SUSPENDED') {
+                res.status(403).json({
+                    error: {
+                        code: 'ORG_SUSPENDED',
+                        message: 'Your organization account is currently suspended. Please contact platform support.',
+                    },
+                });
+                return;
+            }
+        }
         const isValid = await bcryptjs_1.default.compare(password, user.password);
         if (!isValid) {
             user.failedLoginAttempts += 1;
@@ -81,7 +98,7 @@ const login = async (req, res, next) => {
                 user.lockedUntil = new Date(Date.now() + 30 * 60 * 1000); // 30 min
             }
             await user.save();
-            await auditService_1.auditService.log(req, { action: 'LOGIN_FAILED', module: 'AUTH', recordId: user._id.toString(), recordLabel: email });
+            await auditService_1.auditService.log(req, { action: 'LOGIN_FAILED', module: 'AUTH', recordId: user._id.toString(), recordLabel: email, status: 'FAILURE' });
             res.status(401).json({ error: { code: 'INVALID_CREDENTIALS', message: 'Invalid email or password' } });
             return;
         }
@@ -89,37 +106,37 @@ const login = async (req, res, next) => {
         // any) once here — reused both for the device/location/ABAC check
         // below and for the response payload further down, replacing what
         // was previously a second, separate query for the same document.
-        const employee = user.employee ? await Employee_1.Employee.findById(user.employee).select('fullName employeeCode designation department officialEmail employmentType status noticePeriodDays profilePhoto onboardingStatus onboardingStep onboardingRejectionReason') : null;
+        const orgIdStr = user.role === 'MASTER_ADMIN' ? null : (user.organization ? String(user.organization) : null);
+        const employee = (user.role !== 'MASTER_ADMIN' && user.employee)
+            ? await runWithTenant(orgIdStr, user.role, () => Employee_1.Employee.findById(user.employee).select('fullName employeeCode designation department officialEmail employmentType status noticePeriodDays profilePhoto onboardingStatus onboardingStep onboardingRejectionReason'))
+            : null;
 
-        // ── Mobile Device Restriction / Geo-Fencing (ABAC) ──────────────────
-        // Runs AFTER password verification (so a wrong password never leaks
-        // device/location policy to an unauthenticated caller) and BEFORE any
-        // session/token is created or "successful login" bookkeeping happens
-        // — a denial here must leave zero trace of a completed authentication.
-        // See services/accessControlService.js for the full rule set (PARTS 1-4).
-        const settingsDoc = await getOrCreateSettings();
-        const access = await evaluateLoginAccess({ role: user.role, employee, req, location: location || null, settings: settingsDoc.security });
-        if (!access.allowed) {
-            const device = classifyDevice(req);
-            await auditService_1.auditService.log(req, {
-                action: 'LOGIN_DENIED',
-                module: 'AUTH',
-                recordId: user._id.toString(),
-                recordLabel: email,
-                newValue: {
-                    reason: access.reason,
-                    code: access.code,
-                    deviceType: device?.deviceType,
-                    browser: device?.browser,
-                    os: device?.os,
-                    ip: req.ip || req.socket?.remoteAddress,
-                    latitude: access.details?.latitude ?? null,
-                    longitude: access.details?.longitude ?? null,
-                    ...access.details,
-                },
-            });
-            res.status(403).json({ error: { code: access.code, message: access.message } });
-            return;
+        if (user.role !== 'MASTER_ADMIN') {
+            const settingsDoc = await runWithTenant(orgIdStr, user.role, () => getOrCreateSettings(orgIdStr));
+            const access = await runWithTenant(orgIdStr, user.role, () => evaluateLoginAccess({ role: user.role, employee, req, location: location || null, settings: settingsDoc.security }));
+            if (!access.allowed) {
+                const device = classifyDevice(req);
+                await runWithTenant(orgIdStr, user.role, () => auditService_1.auditService.log(req, {
+                    action: 'LOGIN_DENIED',
+                    module: 'AUTH',
+                    status: 'FAILURE',
+                    recordId: user._id.toString(),
+                    recordLabel: email,
+                    newValue: {
+                        reason: access.reason,
+                        code: access.code,
+                        deviceType: device?.deviceType,
+                        browser: device?.browser,
+                        os: device?.os,
+                        ip: req.ip || req.socket?.remoteAddress,
+                        latitude: access.details?.latitude ?? null,
+                        longitude: access.details?.longitude ?? null,
+                        ...access.details,
+                    },
+                }));
+                res.status(403).json({ error: { code: access.code, message: access.message } });
+                return;
+            }
         }
 
         // Reset failed attempts
@@ -127,19 +144,48 @@ const login = async (req, res, next) => {
         user.lockedUntil = undefined;
         user.lockReason = undefined;
         user.lockedBy = undefined;
+
+        if (user.mustChangePassword) {
+            if (user.oneTimePasswordConsumed) {
+                res.status(403).json({
+                    error: {
+                        code: 'ONE_TIME_PASSWORD_USED',
+                        message: 'This one-time password has already been used. Ask your Master Admin for a fresh password reset.',
+                    },
+                });
+                return;
+            }
+            user.oneTimePasswordConsumed = true;
+            await user.save();
+            const passwordSetupToken = jsonwebtoken_1.default.sign(
+                { userId: user._id.toString(), scope: 'PASSWORD_SETUP', rememberMe: Boolean(rememberMe) },
+                process.env.JWT_SECRET,
+                { expiresIn: '15m' }
+            );
+            res.json({
+                data: {
+                    mustChangePassword: true,
+                    passwordSetupToken,
+                    email: user.email,
+                },
+            });
+            return;
+        }
+
         user.lastLogin = new Date();
         user.lastLoginIp = req.ip;
         user.lastLoginUserAgent = req.headers['user-agent'];
         await user.save();
         const { session, remember } = (0, cookieConfig_1.resolveSessionDurations)();
         const { expiresIn, maxAge: cookieMaxAge } = rememberMe ? remember : session;
-        const token = jsonwebtoken_1.default.sign({ userId: user._id.toString(), role: user.role, email: user.email }, process.env.JWT_SECRET, { expiresIn });
+        const token = jsonwebtoken_1.default.sign({ userId: user._id.toString(), role: user.role, email: user.email, organization: orgIdStr }, process.env.JWT_SECRET, { expiresIn });
         res.cookie(cookieConfig_1.AUTH_COOKIE_NAME, token, (0, cookieConfig_1.getAuthCookieOptions)({ maxAge: cookieMaxAge }));
-        await auditService_1.auditService.log(req, { action: 'LOGIN', module: 'AUTH', recordId: user._id.toString(), recordLabel: email });
+        await runWithTenant(orgIdStr, user.role, () => auditService_1.auditService.log(req, { action: 'LOGIN', module: 'AUTH', recordId: user._id.toString(), recordLabel: email }));
         res.json({
             data: {
-                user: { id: user._id, email: user.email, role: user.role },
+                user: { id: user._id, email: user.email, role: user.role, organization: orgIdStr },
                 employee,
+                organization: organizationDoc,
             },
         });
     }
@@ -166,10 +212,16 @@ const getMe = async (req, res, next) => {
             res.status(404).json({ error: { code: 'NOT_FOUND', message: 'User not found' } });
             return;
         }
-        const employee = user.employee
+        const orgIdStr = user.role === 'MASTER_ADMIN' ? null : (user.organization ? String(user.organization) : null);
+        const employee = (user.role !== 'MASTER_ADMIN' && user.employee)
             ? await Employee_1.Employee.findById(user.employee).select('fullName employeeCode designation department officialEmail employmentType status noticePeriodDays profilePhoto onboardingStatus onboardingStep onboardingRejectionReason')
             : null;
-        res.json({ data: { user: { id: user._id, email: user.email, role: user.role }, employee } });
+        const organization = orgIdStr
+            ? await Organization.findById(orgIdStr)
+                .select('organizationId companyName companyLogo brandColor website hrEmail address country timezone currency workingDays workingHours holidayCalendar status subscriptionStatus plan featureFlags whiteLabelAddon branding rolePermissions customAppointmentTemplateConfigured')
+                .lean()
+            : null;
+        res.json({ data: { user: { id: user._id, email: user.email, role: user.role, organization: orgIdStr }, employee, organization } });
     }
     catch (err) {
         next(err);
@@ -263,4 +315,72 @@ const changePassword = async (req, res, next) => {
     }
 };
 exports.changePassword = changePassword;
+const firstLoginSchema = zod_1.z.object({
+    passwordSetupToken: zod_1.z.string().min(10),
+    newPassword: zod_1.z.string().min(8).regex(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&])/, 'Password must contain uppercase, lowercase, number, and special character'),
+});
+const completeFirstLoginPassword = async (req, res, next) => {
+    try {
+        const { passwordSetupToken, newPassword } = firstLoginSchema.parse(req.body);
+        let decoded;
+        try {
+            decoded = jsonwebtoken_1.default.verify(passwordSetupToken, process.env.JWT_SECRET);
+        }
+        catch (_) {
+            throw new errorHandler_1.AppError('Password setup session expired. Request a new reset from your administrator.', 401, 'SETUP_TOKEN_EXPIRED');
+        }
+        if (!decoded || decoded.scope !== 'PASSWORD_SETUP') {
+            throw new errorHandler_1.AppError('Invalid password setup token', 401, 'INVALID_SETUP_TOKEN');
+        }
+        const user = await User_1.User.findById(decoded.userId).select('+password');
+        if (!user || !user.isActive) {
+            throw new errorHandler_1.AppError('Account not found or inactive', 404, 'NOT_FOUND');
+        }
+        if (!user.mustChangePassword) {
+            throw new errorHandler_1.AppError('Password has already been configured for this account', 400, 'ALREADY_CONFIGURED');
+        }
+        user.password = await bcryptjs_1.default.hash(newPassword, 12);
+        user.mustChangePassword = false;
+        user.oneTimePasswordConsumed = false;
+        user.lastLogin = new Date();
+        user.lastLoginIp = req.ip;
+        user.lastLoginUserAgent = req.headers['user-agent'];
+        await user.save();
+
+        const orgIdStr = user.organization ? user.organization.toString() : null;
+        let employee = null;
+        let organizationDoc = null;
+        if (orgIdStr) {
+            organizationDoc = await Organization.findById(orgIdStr)
+                .select('organizationId companyName companyLogo brandColor branding status subscriptionStatus plan featureFlags whiteLabelAddon customAppointmentTemplateConfigured')
+                .lean();
+            employee = await runWithTenant(orgIdStr, user.role, () => Employee_1.Employee.findOne({ user: user._id }).lean());
+        }
+        const { session, remember } = (0, cookieConfig_1.resolveSessionDurations)();
+        const { expiresIn, maxAge: cookieMaxAge } = decoded.rememberMe ? remember : session;
+        const token = jsonwebtoken_1.default.sign(
+            { userId: user._id.toString(), role: user.role, email: user.email, organization: orgIdStr },
+            process.env.JWT_SECRET,
+            { expiresIn }
+        );
+        res.cookie(cookieConfig_1.AUTH_COOKIE_NAME, token, (0, cookieConfig_1.getAuthCookieOptions)({ maxAge: cookieMaxAge }));
+        await runWithTenant(orgIdStr, user.role, () => auditService_1.auditService.log(req, {
+            action: 'FIRST_LOGIN_PASSWORD_CREATED',
+            module: 'AUTH',
+            recordId: user._id.toString(),
+            recordLabel: user.email,
+        }));
+        res.json({
+            data: {
+                user: { id: user._id, email: user.email, role: user.role, organization: orgIdStr },
+                employee,
+                organization: organizationDoc,
+            },
+        });
+    }
+    catch (err) {
+        next(err);
+    }
+};
+exports.completeFirstLoginPassword = completeFirstLoginPassword;
 //# sourceMappingURL=authController.js.map

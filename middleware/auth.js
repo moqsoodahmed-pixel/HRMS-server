@@ -3,11 +3,14 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.authorizeOwnerOrAdmin = exports.authorize = exports.authenticate = void 0;
+exports.requirePermission = exports.requireFeature = exports.requireTenant = exports.requireCompanySuperAdmin = exports.requireMasterAdmin = exports.authorizeOwnerOrAdmin = exports.authorize = exports.authenticate = void 0;
 const jsonwebtoken_1 = __importDefault(require("jsonwebtoken"));
-const { isElevated } = require("../utils/roles");
+const { isElevated, isMasterAdmin, isCompanySuperAdmin } = require("../utils/roles");
 const { AUTH_COOKIE_NAME } = require("../utils/cookieConfig");
 const { User } = require("../models/User");
+const { Organization } = require("../models/Organization");
+const { PlatformSettings } = require("../models/PlatformSettings");
+const { tenantStorage } = require("./tenant");
 
 /**
  * Safe, secret-free diagnostics for the exact failure mode described in the
@@ -30,6 +33,10 @@ const authenticate = async (req, res, next) => {
     }
     try {
         const payload = jsonwebtoken_1.default.verify(token, process.env.JWT_SECRET);
+        if (payload.scope === 'PASSWORD_SETUP') {
+            res.status(401).json({ error: { code: 'PASSWORD_SETUP_ONLY', message: 'Complete your password setup before accessing the portal.' } });
+            return;
+        }
         // Re-read this account's CURRENT role (and active state) from the
         // database on every request instead of trusting whatever role was
         // baked into the JWT back when the person logged in. Without this,
@@ -41,13 +48,52 @@ const authenticate = async (req, res, next) => {
         // though the database already had the correct role. Same
         // "never trust the client/token for this" principle as
         // requireOnboardingApproved()'s DB read further down this file.
-        const account = await User.findById(payload.userId).select('role isActive').lean();
+        const account = await User.findById(payload.userId).select('role isActive organization mustChangePassword').lean();
         if (!account || !account.isActive) {
             res.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'This account is no longer active' } });
             return;
         }
-        req.user = { ...payload, role: account.role };
-        next();
+        if (account.mustChangePassword) {
+            res.status(403).json({ error: { code: 'PASSWORD_CHANGE_REQUIRED', message: 'You must create your own password before accessing the portal.' } });
+            return;
+        }
+        const orgId = account.role === 'MASTER_ADMIN' ? null : (account.organization ? String(account.organization) : null);
+        if (account.role !== 'MASTER_ADMIN') {
+            const pSettings = await PlatformSettings.findOne({ key: 'global' }).select('maintenanceMode').lean();
+            if (pSettings?.maintenanceMode?.enabled) {
+                res.status(503).json({
+                    error: {
+                        code: 'MAINTENANCE_MODE',
+                        message: pSettings.maintenanceMode.message || 'Platform is undergoing scheduled maintenance.',
+                    },
+                });
+                return;
+            }
+        }
+        if (account.role !== 'MASTER_ADMIN' && orgId) {
+            const org = await Organization.findById(orgId).select('status featureFlags rolePermissions').lean();
+            if (org && org.status === 'SUSPENDED') {
+                res.status(403).json({
+                    error: {
+                        code: 'ORG_SUSPENDED',
+                        message: 'Your organization account is currently suspended. Please contact platform support.',
+                    },
+                });
+                return;
+            }
+            req.orgFeatureFlags = org?.featureFlags || {};
+            req.orgRolePermissions = org?.rolePermissions || {};
+        }
+        req.user = { ...payload, role: account.role, organization: orgId };
+        req.organizationId = orgId;
+        tenantStorage.run(
+            {
+                organizationId: orgId,
+                role: account.role,
+                bypass: account.role === 'MASTER_ADMIN',
+            },
+            () => next()
+        );
     }
     catch (err) {
         logAuthFailure(req, { tokenPresent: true, errName: err.name });
@@ -67,6 +113,10 @@ const authorize = (...roles) => {
     return (req, res, next) => {
         if (!req.user) {
             res.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'Authentication required' } });
+            return;
+        }
+        if (isMasterAdmin(req.user.role)) {
+            res.status(403).json({ error: { code: 'FORBIDDEN', message: 'Master Admin cannot perform tenant-scoped operations directly. Use the Master Console.' } });
             return;
         }
         if (!isElevated(req.user.role) && !roles.includes(req.user.role)) {
@@ -138,3 +188,56 @@ const authorizeOwnerOrAdmin = (getUserId) => {
     };
 };
 exports.authorizeOwnerOrAdmin = authorizeOwnerOrAdmin;
+
+const requireMasterAdmin = () => (req, res, next) => {
+    if (!req.user || !isMasterAdmin(req.user.role)) {
+        res.status(403).json({ error: { code: 'FORBIDDEN', message: 'Master Admin access required' } });
+        return;
+    }
+    next();
+};
+exports.requireMasterAdmin = requireMasterAdmin;
+
+const requireCompanySuperAdmin = () => (req, res, next) => {
+    if (!req.user || !isCompanySuperAdmin(req.user.role) || isMasterAdmin(req.user.role)) {
+        res.status(403).json({ error: { code: 'FORBIDDEN', message: 'Company Super Admin privileges required. HR Admin cannot modify organization settings.' } });
+        return;
+    }
+    next();
+};
+exports.requireCompanySuperAdmin = requireCompanySuperAdmin;
+
+const requireTenant = () => (req, res, next) => {
+    if (!req.user || isMasterAdmin(req.user.role) || !req.user.organization) {
+        res.status(403).json({ error: { code: 'TENANT_REQUIRED', message: 'An organization context is required for this endpoint' } });
+        return;
+    }
+    next();
+};
+exports.requireTenant = requireTenant;
+
+const requireFeature = (flagName) => (req, res, next) => {
+    if (req.user?.role === 'MASTER_ADMIN') return next();
+    const flags = req.orgFeatureFlags;
+    if (flags && flags[flagName] === false) {
+        res.status(403).json({ error: { code: 'FEATURE_DISABLED', message: `The ${flagName} module is disabled for your organization.` } });
+        return;
+    }
+    next();
+};
+exports.requireFeature = requireFeature;
+
+const requirePermission = (permissionKey) => (req, res, next) => {
+    if (!req.user) {
+        res.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'Authentication required' } });
+        return;
+    }
+    if (isCompanySuperAdmin(req.user.role)) return next();
+    const overrides = req.orgRolePermissions?.[req.user.role];
+    if (overrides && overrides[permissionKey] === false) {
+        res.status(403).json({ error: { code: 'FORBIDDEN', message: 'Your role does not have permission for this action' } });
+        return;
+    }
+    next();
+};
+exports.requirePermission = requirePermission;

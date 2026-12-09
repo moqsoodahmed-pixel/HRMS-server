@@ -61,5 +61,6 @@ const appointmentLetterSchema = new mongoose.Schema({
 appointmentLetterSchema.index({ employee: 1 });
 appointmentLetterSchema.index({ status: 1 });
 appointmentLetterSchema.index({ documensoEnvelopeId: 1 }, { sparse: true });
+appointmentLetterSchema.plugin(require('../middleware/tenant').tenantPlugin);
 
 exports.AppointmentLetter = mongoose.model("AppointmentLetter", appointmentLetterSchema);

@@ -22,4 +22,5 @@ const employeeEditRequestSchema = new mongoose.Schema({
     reviewedAt: { type: Date },
 }, { timestamps: true });
 
+employeeEditRequestSchema.plugin(require('../middleware/tenant').tenantPlugin);
 exports.EmployeeEditRequest = mongoose.model('EmployeeEditRequest', employeeEditRequestSchema);

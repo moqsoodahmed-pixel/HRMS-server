@@ -36,6 +36,8 @@ const trainingAssignmentSchema = new mongoose.Schema({
     completedAt: { type: Date },
 }, { timestamps: true });
 trainingAssignmentSchema.index({ training: 1, employee: 1 }, { unique: true });
+trainingSchema.plugin(require('../middleware/tenant').tenantPlugin);
+trainingAssignmentSchema.plugin(require('../middleware/tenant').tenantPlugin);
 
 exports.Training = mongoose.model('Training', trainingSchema);
 exports.TrainingAssignment = mongoose.model('TrainingAssignment', trainingAssignmentSchema);

@@ -2,6 +2,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.Shift = void 0;
 const mongoose = require("mongoose");
+const { tenantPlugin } = require("../middleware/tenant");
 
 /**
  * Minimal named work-shift (e.g. "General", "Night") an employee can be
@@ -11,10 +12,13 @@ const mongoose = require("mongoose");
  * attendanceController.js workStartFor/workEndFor).
  */
 const shiftSchema = new mongoose.Schema({
-    name: { type: String, required: true, unique: true, trim: true },
+    name: { type: String, required: true, trim: true },
     startTime: { type: String, required: true }, // "HH:mm"
     endTime: { type: String, required: true }, // "HH:mm"
     isActive: { type: Boolean, default: true },
 }, { timestamps: true });
+
+shiftSchema.plugin(tenantPlugin);
+shiftSchema.index({ organization: 1, name: 1 }, { unique: true, sparse: true });
 
 exports.Shift = mongoose.model('Shift', shiftSchema);

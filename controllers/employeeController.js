@@ -58,18 +58,16 @@ const employeeSchema = zod_1.z.object({
     // Login role for this employee's account. Only ever changes what role
     // gets ASSIGNED — createEmployee/updateEmployee both cap what a
     // non-elevated caller (e.g. PROJECT_HEAD) is allowed to grant.
-    role: zod_1.z.enum(['FOUNDER_CEO', 'SUPER_ADMIN', 'CTO', 'DIRECTOR', 'IT_HEAD', 'PROJECT_HEAD', 'HR_ADMIN', 'FINANCE', 'MANAGER', 'EMPLOYEE', 'AUDITOR']).optional(),
+    role: zod_1.z.enum(['COMPANY_SUPER_ADMIN', 'FOUNDER_CEO', 'SUPER_ADMIN', 'CTO', 'DIRECTOR', 'IT_HEAD', 'PROJECT_HEAD', 'HR_ADMIN', 'FINANCE', 'MANAGER', 'EMPLOYEE', 'AUDITOR']).optional(),
 });
 
 /**
- * A non-elevated caller (e.g. PROJECT_HEAD) may never grant FOUNDER_CEO,
- * CTO or SUPER_ADMIN — those requests are silently capped down to EMPLOYEE.
- * Shared by createEmployee and updateEmployee so the rule can't drift
- * between the two.
+ * A non-elevated caller (e.g. PROJECT_HEAD) may never grant COMPANY_SUPER_ADMIN,
+ * FOUNDER_CEO, CTO or SUPER_ADMIN — those requests are silently capped down to EMPLOYEE.
  */
 function resolveAssignableRole(callerRole, requestedRole) {
     const { isElevated } = require('../utils/roles');
-    const ELEVATED = ['FOUNDER_CEO', 'CTO', 'SUPER_ADMIN'];
+    const ELEVATED = ['COMPANY_SUPER_ADMIN', 'FOUNDER_CEO', 'CTO', 'SUPER_ADMIN'];
     const role = requestedRole || 'EMPLOYEE';
     if (!isElevated(callerRole) && ELEVATED.includes(role)) return 'EMPLOYEE';
     return role;
@@ -195,7 +193,7 @@ const createEmployee = async (req, res, next) => {
             const field = existing.employeeCode === data.employeeCode ? 'employee code' : 'official email';
             throw new errorHandler_1.AppError(`This ${field} is already in use`, 409, 'DUPLICATE');
         }
-        const userClash = await User_1.User.findOne({ email: data.officialEmail.toLowerCase() });
+        const userClash = await User_1.User.findOne({ email: data.officialEmail.toLowerCase() }).setOptions({ skipTenantScope: true });
         if (userClash) throw new errorHandler_1.AppError('A login already exists for this email', 409, 'DUPLICATE');
 
         if (data.manager) {

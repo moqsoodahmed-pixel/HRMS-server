@@ -36,3 +36,12 @@ __*.cjs
 
 # OCR assets
 *.traineddata
+
+# Local tooling, screenshots & verification scripts
+.superdesign/
+verify_*.js
+verify_*.cjs
+*.png
+*.jpg
+.vscode/
+.idea/

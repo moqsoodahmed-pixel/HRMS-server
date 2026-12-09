@@ -5,7 +5,12 @@ const _employeeRoutes = require("./employees");
 const authRoutes = _authRoutes.default || _authRoutes;
 const employeeRoutes = _employeeRoutes.default || _employeeRoutes;
 
-const { authenticate, authorize, requireOnboardingApproved } = require("../middleware/auth");
+const { authenticate, authorize, requireOnboardingApproved, requireMasterAdmin, requireCompanySuperAdmin, requireTenant, requireFeature } = require("../middleware/auth");
+const masterAdminController = require("../controllers/masterAdminController");
+const organizationController = require("../controllers/organizationController");
+const payslipTemplateController = require("../controllers/payslipTemplateController");
+const documentTemplateController = require("../controllers/documentTemplateController");
+const learningController = require("../controllers/learningController");
 
 // Controllers
 const dashboardController = require("../controllers/dashboardController");
@@ -198,12 +203,17 @@ router.post('/policies/:id/acknowledge', authenticate, cc.acknowledgePolicy);
 
 // ─── Notifications ───────────────────────────────────────────────────────────
 router.get('/notifications', authenticate, nc.getNotifications);
+router.get('/notifications/preferences', authenticate, nc.getPreferences);
+router.put('/notifications/preferences', authenticate, nc.updatePreferences);
+router.post('/notifications/broadcast', authenticate, requireTenant(), authorize(...HR), nc.broadcastOrgNotification);
+router.post('/notifications/trigger-reminders', authenticate, requireTenant(), authorize(...HR), nc.triggerAutomatedReminders);
 router.patch('/notifications/read-all', authenticate, nc.markAllRead);
 router.patch('/notifications/:id/read', authenticate, nc.markNotificationRead);
 
 // ─── Audit ───────────────────────────────────────────────────────────────────
-router.get('/audit', authenticate, authorize(...AUDIT), nc.getAuditLogs);
 router.get('/audit/filters', authenticate, authorize(...AUDIT), nc.getAuditFilters);
+router.get('/audit/export', authenticate, authorize(...AUDIT), nc.exportAuditLogs);
+router.get('/audit', authenticate, authorize(...AUDIT), nc.getAuditLogs);
 router.get('/audit/:id', authenticate, authorize(...AUDIT), nc.getAuditLog);
 
 // ─── Assets ──────────────────────────────────────────────────────────────────
@@ -301,7 +311,7 @@ router.patch('/exit-requests/:id/reject', authenticate, authorize(...HR), exitC.
 
 // ─── Organization settings ───────────────────────────────────────────────────
 router.get('/settings', authenticate, authorize(), orgC.getSettings);
-router.patch('/settings', authenticate, authorize(), orgC.updateSettings);
+router.patch('/settings', authenticate, requireCompanySuperAdmin(), orgC.updateSettings);
 router.post('/settings/telegram/test', authenticate, authorize(), orgC.testTelegramNotification);
 router.post('/settings/telegram/test-daily-report', authenticate, authorize(), orgC.testDailyReportTelegramNotification);
 
@@ -417,6 +427,62 @@ router.get('/reports/leave', authenticate, authorize(...REPORTS), rc.getLeaveRep
 router.get('/reports/payroll', authenticate, authorize(...PAYROLL_VIEW, 'AUDITOR'), rc.getPayrollReport);
 router.get('/reports/assets', authenticate, authorize(...REPORTS), rc.getAssetReport);
 router.get('/reports/lifecycle', authenticate, authorize(...REPORTS), rc.getLifecycleReport);
+
+// ─── Public & Organization Branding / Settings / RBAC ────────────────────────
+router.get('/branding', organizationController.getPublicBranding);
+router.get('/organization', authenticate, requireTenant(), organizationController.getMyOrganization);
+router.put('/organization', authenticate, requireTenant(), requireCompanySuperAdmin(), organizationController.updateMyOrganization);
+router.put('/organization/branding', authenticate, requireTenant(), requireCompanySuperAdmin(), organizationController.updateMyBranding);
+router.post('/organization/branding/upload', authenticate, requireTenant(), requireCompanySuperAdmin(), upload.single('file'), organizationController.uploadBrandAsset);
+router.get('/organization/role-permissions', authenticate, requireTenant(), requireCompanySuperAdmin(), requireFeature('roleMatrix'), organizationController.getRolePermissions);
+router.put('/organization/role-permissions', authenticate, requireTenant(), requireCompanySuperAdmin(), requireFeature('roleMatrix'), organizationController.updateRolePermissions);
+router.get('/organization/subscription', authenticate, requireTenant(), requireCompanySuperAdmin(), organizationController.getMySubscription);
+router.put('/organization/subscription', authenticate, requireTenant(), requireCompanySuperAdmin(), organizationController.updateMySubscription);
+
+// ─── Enterprise Payslip Builder ──────────────────────────────────────────────
+router.get('/payslip-templates', authenticate, requireTenant(), requireFeature('payslipBuilder'), authorize(...PAYROLL), payslipTemplateController.listTemplates);
+router.get('/payslip-templates/:id', authenticate, requireTenant(), requireFeature('payslipBuilder'), authorize(...PAYROLL), payslipTemplateController.getTemplate);
+router.post('/payslip-templates', authenticate, requireTenant(), requireFeature('payslipBuilder'), authorize(...PAYROLL), payslipTemplateController.createTemplate);
+router.put('/payslip-templates/:id', authenticate, requireTenant(), requireFeature('payslipBuilder'), authorize(...PAYROLL), payslipTemplateController.updateTemplate);
+router.post('/payslip-templates/:id/set-default', authenticate, requireTenant(), requireFeature('payslipBuilder'), authorize(...PAYROLL), payslipTemplateController.setDefaultTemplate);
+router.post('/payslip-templates/:id/restore-version', authenticate, requireTenant(), requireFeature('payslipBuilder'), authorize(...PAYROLL), payslipTemplateController.restoreVersion);
+router.delete('/payslip-templates/:id', authenticate, requireTenant(), requireFeature('payslipBuilder'), authorize(...PAYROLL), payslipTemplateController.deleteTemplate);
+router.post('/payslip-templates/:id/preview-pdf', authenticate, requireTenant(), requireFeature('payslipBuilder'), authorize(...PAYROLL), payslipTemplateController.previewTemplatePdf);
+
+// ─── Master Admin SaaS Console (cross-tenant, MASTER_ADMIN only) ─────────────
+router.get('/master/analytics', authenticate, requireMasterAdmin(), masterAdminController.getAnalytics);
+router.get('/master/organizations', authenticate, requireMasterAdmin(), masterAdminController.listOrganizations);
+router.post('/master/organizations', authenticate, requireMasterAdmin(), masterAdminController.createOrganization);
+router.patch('/master/organizations/:id', authenticate, requireMasterAdmin(), masterAdminController.updateOrganization);
+router.post('/master/organizations/:id/suspend', authenticate, requireMasterAdmin(), masterAdminController.suspendOrganization);
+router.post('/master/organizations/:id/enable', authenticate, requireMasterAdmin(), masterAdminController.enableOrganization);
+router.post('/master/organizations/:id/reset-admin-password', authenticate, requireMasterAdmin(), masterAdminController.resetOrgAdminPassword);
+router.get('/master/logs', authenticate, requireMasterAdmin(), masterAdminController.getPlatformLogs);
+router.get('/master/server-status', authenticate, requireMasterAdmin(), masterAdminController.getServerStatus);
+router.post('/master/broadcast', authenticate, requireMasterAdmin(), masterAdminController.broadcastAnnouncement);
+router.get('/master/organizations/:id/backup', authenticate, requireMasterAdmin(), masterAdminController.backupOrganization);
+router.post('/master/organizations/restore', authenticate, requireMasterAdmin(), masterAdminController.restoreOrganization);
+router.post('/master/maintenance', authenticate, requireMasterAdmin(), masterAdminController.toggleMaintenanceMode);
+router.get('/master/pricing', authenticate, requireMasterAdmin(), masterAdminController.getPricingCatalog);
+router.put('/master/pricing', authenticate, requireMasterAdmin(), masterAdminController.updatePricingCatalog);
+router.post('/master/offers', authenticate, requireMasterAdmin(), masterAdminController.createOffer);
+router.patch('/master/offers/:offerId/toggle', authenticate, requireMasterAdmin(), masterAdminController.toggleOffer);
+router.delete('/master/offers/:offerId', authenticate, requireMasterAdmin(), masterAdminController.deleteOffer);
+router.put('/master/organizations/:id/pricing', authenticate, requireMasterAdmin(), masterAdminController.applyOrgCustomPricing);
+
+// ─── Dynamic Document Builder ────────────────────────────────────────────────
+router.get('/document-templates', authenticate, requireTenant(), authorize(...HR), documentTemplateController.listTemplates);
+router.post('/document-templates', authenticate, requireTenant(), authorize(...HR), documentTemplateController.createTemplate);
+router.put('/document-templates/:id', authenticate, requireTenant(), authorize(...HR), documentTemplateController.updateTemplate);
+router.post('/document-templates/:id/publish', authenticate, requireTenant(), authorize(...HR), documentTemplateController.publishTemplate);
+router.delete('/document-templates/:id', authenticate, requireTenant(), authorize(...HR), documentTemplateController.deleteTemplate);
+router.post('/document-templates/upload-file', authenticate, requireTenant(), authorize(...HR), upload.single('file'), documentTemplateController.uploadTemplateFile);
+router.post('/document-templates/preview', authenticate, requireTenant(), authorize(...HR), documentTemplateController.previewTemplate);
+router.post('/document-templates/:id/pdf', authenticate, requireTenant(), authorize(...HR), documentTemplateController.generatePdf);
+
+// ─── Interactive Learning System ─────────────────────────────────────────────
+router.get('/learning/guides', authenticate, learningController.getLearningBundle);
+router.post('/learning/progress', authenticate, learningController.updateLearningProgress);
 
 exports.default = router;
 module.exports = router;

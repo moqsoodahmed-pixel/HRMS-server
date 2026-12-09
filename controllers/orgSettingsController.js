@@ -9,9 +9,13 @@ const { z } = require("zod");
 
 /** See models/OrgSettings.js for exactly which fields are real vs. deliberately absent. */
 
-async function getOrCreateSettings() {
-    let settings = await OrgSettings.findOne({ singletonKey: 'default' });
-    if (!settings) settings = await OrgSettings.create({ singletonKey: 'default' });
+async function getOrCreateSettings(orgId = null) {
+    const query = orgId ? { organization: orgId, singletonKey: 'default' } : { singletonKey: 'default' };
+    let settings = await OrgSettings.findOne(query);
+    if (!settings) {
+        const payload = orgId ? { organization: orgId, singletonKey: 'default' } : { singletonKey: 'default' };
+        settings = await OrgSettings.create(payload);
+    }
     return settings;
 }
 exports.getOrCreateSettings = getOrCreateSettings;

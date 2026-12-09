@@ -35,9 +35,10 @@ var __importStar = (this && this.__importStar) || (function () {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.Holiday = exports.LeaveRequest = exports.LeaveBalance = exports.LeaveType = void 0;
 const mongoose_1 = __importStar(require("mongoose"));
+const { tenantPlugin } = require("../middleware/tenant");
 const leaveTypeSchema = new mongoose_1.Schema({
     name: { type: String, required: true },
-    code: { type: String, required: true, unique: true, uppercase: true },
+    code: { type: String, required: true, uppercase: true },
     description: { type: String },
     maxDaysPerYear: { type: Number, required: true },
     isCarryForward: { type: Boolean, default: false },
@@ -91,6 +92,11 @@ const holidaySchema = new mongoose_1.Schema({
 }, { timestamps: true });
 leaveRequestSchema.index({ employee: 1, startDate: -1 });
 holidaySchema.index({ year: 1, date: 1 });
+leaveTypeSchema.plugin(tenantPlugin);
+leaveTypeSchema.index({ organization: 1, code: 1 }, { unique: true, sparse: true });
+leaveBalanceSchema.plugin(tenantPlugin);
+leaveRequestSchema.plugin(tenantPlugin);
+holidaySchema.plugin(tenantPlugin);
 exports.LeaveType = mongoose_1.default.model('LeaveType', leaveTypeSchema);
 exports.LeaveBalance = mongoose_1.default.model('LeaveBalance', leaveBalanceSchema);
 exports.LeaveRequest = mongoose_1.default.model('LeaveRequest', leaveRequestSchema);

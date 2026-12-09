@@ -47,9 +47,10 @@ const userSchema = new mongoose_1.Schema({
         // pre-migration accounts/tokens — new elevated accounts use FOUNDER_CEO.
         // PROJECT_HEAD and IT_HEAD/MANAGER are all team/department-scoped,
         // non-elevated roles (see utils/roles.js TEAM_SCOPED_ROLES).
-        enum: ['FOUNDER_CEO', 'SUPER_ADMIN', 'CTO', 'DIRECTOR', 'IT_HEAD', 'PROJECT_HEAD', 'HR_ADMIN', 'FINANCE', 'MANAGER', 'EMPLOYEE', 'AUDITOR'],
+        enum: ['MASTER_ADMIN', 'COMPANY_SUPER_ADMIN', 'FOUNDER_CEO', 'SUPER_ADMIN', 'CTO', 'DIRECTOR', 'IT_HEAD', 'PROJECT_HEAD', 'HR_ADMIN', 'FINANCE', 'MANAGER', 'EMPLOYEE', 'AUDITOR'],
         default: 'EMPLOYEE',
     },
+    organization: { type: mongoose_1.Schema.Types.ObjectId, ref: 'Organization', default: null, index: true },
     isActive: { type: Boolean, default: true },
     failedLoginAttempts: { type: Number, default: 0 },
     lockedUntil: { type: Date },
@@ -73,7 +74,16 @@ const userSchema = new mongoose_1.Schema({
     passwordResetToken: { type: String, select: false },
     passwordResetExpires: { type: Date, select: false },
     passwordResetAttempts: { type: Number, default: 0, select: false },
+    mustChangePassword: { type: Boolean, default: false },
+    oneTimePasswordConsumed: { type: Boolean, default: false },
     employee: { type: mongoose_1.Schema.Types.ObjectId, ref: 'Employee' },
 }, { timestamps: true });
+userSchema.pre('save', function enforceMasterAdminNoOrg(next) {
+    if (this.role === 'MASTER_ADMIN') {
+        this.organization = null;
+    }
+    next();
+});
+userSchema.plugin(require('../middleware/tenant').tenantPlugin);
 exports.User = mongoose_1.default.model('User', userSchema);
 //# sourceMappingURL=User.js.map

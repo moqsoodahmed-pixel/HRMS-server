@@ -2,9 +2,10 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.OrgSettings = void 0;
 const mongoose = require("mongoose");
+const { tenantPlugin } = require("../middleware/tenant");
 
 const orgSettingsSchema = new mongoose.Schema({
-    singletonKey: { type: String, default: 'default', unique: true },
+    singletonKey: { type: String, default: 'default' },
     organization: {
         companyName: { type: String },
         contactEmail: { type: String },
@@ -71,5 +72,8 @@ const orgSettingsSchema = new mongoose.Schema({
     },
     updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
 }, { timestamps: true });
+
+orgSettingsSchema.plugin(tenantPlugin);
+orgSettingsSchema.index({ organization: 1, singletonKey: 1 }, { unique: true, sparse: true });
 
 exports.OrgSettings = mongoose.model('OrgSettings', orgSettingsSchema);

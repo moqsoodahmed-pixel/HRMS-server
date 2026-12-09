@@ -207,4 +207,5 @@ const exitRequestSchema = new mongoose.Schema({
     auditLogs: [auditLogItemSchema],
 }, { timestamps: true });
 
+exitRequestSchema.plugin(require('../middleware/tenant').tenantPlugin);
 exports.ExitRequest = mongoose.model('ExitRequest', exitRequestSchema);

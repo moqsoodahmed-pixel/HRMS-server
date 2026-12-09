@@ -90,6 +90,8 @@ const identityDocumentSchema = new mongoose_1.Schema({
 identityDocumentSchema.index({ employee: 1, documentType: 1 }, { unique: true });
 documentSchema.index({ employee: 1, isArchived: 1 });
 documentSchema.index({ createdAt: -1 });
+documentSchema.plugin(require('../middleware/tenant').tenantPlugin);
+identityDocumentSchema.plugin(require('../middleware/tenant').tenantPlugin);
 exports.EmployeeDocument = mongoose_1.default.model('EmployeeDocument', documentSchema);
 exports.IdentityDocument = mongoose_1.default.model('IdentityDocument', identityDocumentSchema);
 //# sourceMappingURL=Document.js.map

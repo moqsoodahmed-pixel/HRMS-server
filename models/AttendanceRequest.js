@@ -39,4 +39,5 @@ const attendanceRequestSchema = new mongoose.Schema({
     reviewedAt: { type: Date },
 }, { timestamps: true });
 
+attendanceRequestSchema.plugin(require('../middleware/tenant').tenantPlugin);
 exports.AttendanceRequest = mongoose.model('AttendanceRequest', attendanceRequestSchema);

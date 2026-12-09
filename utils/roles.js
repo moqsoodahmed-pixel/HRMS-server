@@ -14,7 +14,9 @@ Object.defineProperty(exports, "__esModule", { value: true });
  * elevated accounts use FOUNDER_CEO. Nothing here (or anywhere downstream)
  * ever checks a name or email — only the stored `role` field decides.
  */
-const ELEVATED_ROLES = ['FOUNDER_CEO', 'CTO', 'SUPER_ADMIN'];
+const ELEVATED_ROLES = ['COMPANY_SUPER_ADMIN', 'FOUNDER_CEO', 'CTO', 'SUPER_ADMIN'];
+const COMPANY_SUPER_ADMIN_ROLES = ['COMPANY_SUPER_ADMIN', 'FOUNDER_CEO', 'CTO', 'SUPER_ADMIN'];
+const MASTER_ADMIN_ROLE = 'MASTER_ADMIN';
 
 /**
  * DIRECTOR is a company-wide, READ-ONLY tier: full visibility into every
@@ -184,12 +186,24 @@ function isDeviceLocationExempt(role) {
     return DEVICE_LOCATION_EXEMPT_ROLES.includes(role);
 }
 
+/** True when `role` is the platform-level MASTER_ADMIN (cross-tenant). */
+function isMasterAdmin(role) {
+    return role === MASTER_ADMIN_ROLE;
+}
+
+/** True when `role` is a Company Super Admin (organization-level owner). */
+function isCompanySuperAdmin(role) {
+    return COMPANY_SUPER_ADMIN_ROLES.includes(role);
+}
+
 /** True when `role` is hidden from the attendance "absent" count and list (leadership). */
 function isAttendanceExempt(role) {
     return ATTENDANCE_EXEMPT_ROLES.includes(role);
 }
 
 module.exports = {
+    MASTER_ADMIN_ROLE,
+    COMPANY_SUPER_ADMIN_ROLES,
     ELEVATED_ROLES,
     DIRECTOR_ROLES,
     DEPARTMENT_SCOPED_ROLES,
@@ -218,4 +232,6 @@ module.exports = {
     isTeamScoped,
     isDeviceLocationExempt,
     isAttendanceExempt,
+    isMasterAdmin,
+    isCompanySuperAdmin,
 };

@@ -31,5 +31,6 @@ router.get('/me', auth_1.authenticate, authController_1.getMe);
 router.post('/forgot-password', forgotLimiter, authController_1.forgotPassword);
 router.post('/reset-password', resetLimiter, authController_1.resetPassword);
 router.post('/change-password', auth_1.authenticate, authController_1.changePassword);
+router.post('/complete-first-login-password', resetLimiter, authController_1.completeFirstLoginPassword);
 exports.default = router;
 //# sourceMappingURL=auth.js.map

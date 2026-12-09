@@ -45,4 +45,5 @@ remoteWorkApprovalSchema.pre('validate', function (next) {
     next();
 });
 
+remoteWorkApprovalSchema.plugin(require('../middleware/tenant').tenantPlugin);
 exports.RemoteWorkApproval = mongoose.model('RemoteWorkApproval', remoteWorkApprovalSchema);

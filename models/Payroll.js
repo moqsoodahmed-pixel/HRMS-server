@@ -35,6 +35,7 @@ var __importStar = (this && this.__importStar) || (function () {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.CompensationRequest = exports.Payslip = exports.SalaryStructure = void 0;
 const mongoose_1 = __importStar(require("mongoose"));
+const { tenantPlugin } = require("../middleware/tenant");
 const salaryStructureSchema = new mongoose_1.Schema({
     employee: { type: mongoose_1.Schema.Types.ObjectId, ref: 'Employee', required: true },
     effectiveFrom: { type: Date, required: true },
@@ -164,6 +165,7 @@ const payslipSchema = new mongoose_1.Schema({
     paidOn: { type: Date },
     generatedBy: { type: mongoose_1.Schema.Types.ObjectId, ref: 'User', required: true },
     pdfPath: { type: String },
+    templateId: { type: mongoose_1.Schema.Types.ObjectId, ref: 'PayslipTemplate' },
     notes: { type: String },
 }, { timestamps: true });
 payslipSchema.index({ employee: 1, month: 1, year: 1 }, { unique: true });
@@ -206,6 +208,9 @@ const compensationRequestSchema = new mongoose_1.Schema({
 }, { timestamps: true });
 compensationRequestSchema.index({ employee: 1, status: 1 });
 compensationRequestSchema.index({ status: 1, createdAt: -1 });
+salaryStructureSchema.plugin(tenantPlugin);
+payslipSchema.plugin(tenantPlugin);
+compensationRequestSchema.plugin(tenantPlugin);
 
 exports.SalaryStructure = mongoose_1.default.model('SalaryStructure', salaryStructureSchema);
 exports.Payslip = mongoose_1.default.model('Payslip', payslipSchema);

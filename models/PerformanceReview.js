@@ -32,4 +32,5 @@ const performanceReviewSchema = new mongoose.Schema({
     completedAt: { type: Date },
 }, { timestamps: true });
 
+performanceReviewSchema.plugin(require('../middleware/tenant').tenantPlugin);
 exports.PerformanceReview = mongoose.model('PerformanceReview', performanceReviewSchema);

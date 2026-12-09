@@ -75,6 +75,11 @@ const announcementReadSchema = new mongoose_1.Schema({
     readAt: { type: Date, default: Date.now },
 }, { timestamps: false });
 announcementReadSchema.index({ announcement: 1, employee: 1 }, { unique: true });
+announcementSchema.add({ isGlobalBroadcast: { type: Boolean, default: false } });
+policySchema.plugin(require('../middleware/tenant').tenantPlugin);
+policyAcknowledgementSchema.plugin(require('../middleware/tenant').tenantPlugin);
+announcementSchema.plugin(require('../middleware/tenant').tenantPlugin);
+announcementReadSchema.plugin(require('../middleware/tenant').tenantPlugin);
 exports.Policy = mongoose_1.default.model('Policy', policySchema);
 exports.PolicyAcknowledgement = mongoose_1.default.model('PolicyAcknowledgement', policyAcknowledgementSchema);
 exports.Announcement = mongoose_1.default.model('Announcement', announcementSchema);

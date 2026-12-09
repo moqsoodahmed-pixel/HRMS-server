@@ -61,5 +61,6 @@ const attendanceSchema = new mongoose_1.Schema({
 }, { timestamps: true });
 attendanceSchema.index({ employee: 1, date: 1 }, { unique: true });
 attendanceSchema.index({ date: -1, status: 1 });
+attendanceSchema.plugin(require('../middleware/tenant').tenantPlugin);
 exports.Attendance = mongoose_1.default.model('Attendance', attendanceSchema);
 //# sourceMappingURL=Attendance.js.map

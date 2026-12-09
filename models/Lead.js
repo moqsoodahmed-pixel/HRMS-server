@@ -95,5 +95,6 @@ leadSchema.index({ assignedTo: 1, status: 1 });
 leadSchema.index({ uploadBatch: 1, createdAt: -1 });
 leadSchema.index({ isArchived: 1 });
 leadSchema.index({ isArchived: 1, assignedTo: 1 });
+leadSchema.plugin(require('../middleware/tenant').tenantPlugin);
 
 exports.Lead = mongoose.model("Lead", leadSchema);

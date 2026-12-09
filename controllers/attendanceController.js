@@ -4,6 +4,8 @@ exports.markAttendance = exports.getMyToday = exports.getAttendanceStats = expor
 const Attendance_1 = require("../models/Attendance");
 const Employee_1 = require("../models/Employee");
 const Leave_1 = require("../models/Leave");
+const { DailyReport } = require("../models/DailyReport");
+const { Organization } = require("../models/Organization");
 const { OrgSettings } = require("../models/OrgSettings");
 const auditService_1 = require("../services/auditService");
 const errorHandler_1 = require("../middleware/errorHandler");
@@ -300,6 +302,25 @@ const checkOut = async (req, res, next) => {
         if (record.checkOut) {
             res.status(400).json({ error: { code: 'ALREADY_CHECKED_OUT', message: 'You have already checked out today' } });
             return;
+        }
+        const orgDoc = req.organizationId ? await Organization.findById(req.organizationId).select('featureFlags').lean() : null;
+        if (orgDoc?.featureFlags?.dailyReports !== false) {
+            const todayEnd = (0, helpers_1.endOfDay)(new Date());
+            const todayReport = await DailyReport.findOne({
+                employee: emp._id,
+                date: { $gte: todayStart, $lte: todayEnd },
+                status: { $in: ['SUBMITTED', 'REVIEWED'] },
+            }).lean();
+            if (!todayReport) {
+                res.status(400).json({
+                    error: {
+                        code: 'DAILY_REPORT_REQUIRED',
+                        message: 'Please submit your Daily Report for today before checking out.',
+                        redirectTo: '/daily-reports',
+                    },
+                });
+                return;
+            }
         }
         record.checkOut = new Date();
         recomputeDerivedFields(record, await getWorkWindow());

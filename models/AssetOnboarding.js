@@ -35,8 +35,9 @@ var __importStar = (this && this.__importStar) || (function () {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.OffboardingTask = exports.OnboardingTask = exports.AssetEvent = exports.AssetCounter = exports.AssetAssignment = exports.Asset = void 0;
 const mongoose_1 = __importStar(require("mongoose"));
+const { tenantPlugin } = require("../middleware/tenant");
 const assetSchema = new mongoose_1.Schema({
-    assetCode: { type: String, required: true, unique: true },
+    assetCode: { type: String, required: true },
     name: { type: String, required: true },
     company: { type: String, enum: ['DutyLaunch', 'LauncherDesk'], required: true },
     assetCategory: { type: String, required: true },
@@ -89,7 +90,7 @@ const assetAssignmentSchema = new mongoose_1.Schema({
     returnedBy: { type: mongoose_1.Schema.Types.ObjectId, ref: 'User' },
 }, { timestamps: true });
 const assetCounterSchema = new mongoose_1.Schema({
-    prefix: { type: String, required: true, unique: true },
+    prefix: { type: String, required: true },
     seq: { type: Number, default: 0 },
 });
 const assetEventSchema = new mongoose_1.Schema({
@@ -131,6 +132,14 @@ assetAssignmentSchema.index({ asset: 1, assignedAt: -1 });
 assetAssignmentSchema.index({ employee: 1 });
 onboardingTaskSchema.index({ employee: 1, order: 1 });
 offboardingTaskSchema.index({ employee: 1, order: 1 });
+assetSchema.plugin(tenantPlugin);
+assetSchema.index({ organization: 1, assetCode: 1 }, { unique: true, sparse: true });
+assetAssignmentSchema.plugin(tenantPlugin);
+assetCounterSchema.plugin(tenantPlugin);
+assetCounterSchema.index({ organization: 1, prefix: 1 }, { unique: true, sparse: true });
+assetEventSchema.plugin(tenantPlugin);
+onboardingTaskSchema.plugin(tenantPlugin);
+offboardingTaskSchema.plugin(tenantPlugin);
 exports.Asset = mongoose_1.default.model('Asset', assetSchema);
 exports.AssetAssignment = mongoose_1.default.model('AssetAssignment', assetAssignmentSchema);
 exports.AssetCounter = mongoose_1.default.model('AssetCounter', assetCounterSchema);
