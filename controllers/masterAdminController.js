@@ -303,16 +303,24 @@ const createOrganization = async (req, res, next) => {
   } catch (err) { next(err); }
 };
 
+const { invalidateOrgCache } = require('../middleware/auth');
+
 const updateOrganization = async (req, res, next) => {
   try {
     const { id } = req.params;
-    const allowed = ['companyName', 'website', 'hrEmail', 'contactPhone', 'address', 'country', 'timezone', 'currency', 'taxDetails', 'workingDays', 'workingHours', 'holidayCalendar', 'status', 'subscriptionStatus', 'plan', 'featureFlags', 'brandColor'];
+    const allowed = [
+      'companyName', 'website', 'hrEmail', 'contactPhone', 'address', 'country',
+      'timezone', 'currency', 'taxDetails', 'workingDays', 'workingHours',
+      'holidayCalendar', 'status', 'subscriptionStatus', 'plan', 'featureFlags',
+      'brandColor', 'branding', 'rolePermissions',
+    ];
     const updates = {};
     for (const key of allowed) {
       if (req.body[key] !== undefined) updates[key] = req.body[key];
     }
     const org = await Organization.findByIdAndUpdate(id, { $set: updates }, { new: true });
     if (!org) throw new AppError('Organization not found', 404, 'NOT_FOUND');
+    invalidateOrgCache(id);
 
     await auditService.log(req, {
       action: 'ORGANIZATION_UPDATED',

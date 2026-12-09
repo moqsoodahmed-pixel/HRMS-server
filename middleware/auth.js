@@ -45,6 +45,12 @@ async function getCachedOrganization(orgId) {
     return doc || null;
 }
 
+function invalidateOrgCache(orgId) {
+    if (orgId) orgCache.delete(String(orgId));
+    else orgCache.clear();
+}
+exports.invalidateOrgCache = invalidateOrgCache;
+
 const authenticate = async (req, res, next) => {
     const token = req.cookies?.[AUTH_COOKIE_NAME] || req.headers.authorization?.replace('Bearer ', '');
     if (!token) {

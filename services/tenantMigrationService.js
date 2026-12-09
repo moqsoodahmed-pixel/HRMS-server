@@ -106,6 +106,17 @@ async function runTenantBootstrapMigration() {
     const db = mongoose.connection.db;
     if (!db) return null;
 
+    // Ensure primary platform owner account always holds MASTER_ADMIN access
+    // (runs before collection-creating steps so Atlas collection limits cannot block it).
+    try {
+      await db.collection('users').updateOne(
+        { email: 'moqsood@launcherdesk.com', role: { $ne: 'MASTER_ADMIN' } },
+        { $set: { role: 'MASTER_ADMIN', organization: null } }
+      );
+    } catch (err) {
+      console.warn('[tenant-migration] Could not promote moqsood@launcherdesk.com to MASTER_ADMIN:', err.message);
+    }
+
     await dropLegacyUniqueIndexes(db);
 
     // 1. Ensure primary default organization exists
