@@ -79,6 +79,7 @@ const authenticate = async (req, res, next) => {
             return;
         }
         let orgId = account.role === 'MASTER_ADMIN' ? null : (account.organization ? String(account.organization) : null);
+        let legacySingleTenantBypass = false;
         if (account.role !== 'MASTER_ADMIN' && !orgId) {
             const fallbackOrg = await Organization.findOne({ organizationId: 'ORG-DUTYLAUNCH' }).select('_id').lean()
                 || await Organization.findOne({}).sort({ createdAt: 1 }).select('_id').lean();
@@ -89,8 +90,10 @@ const authenticate = async (req, res, next) => {
                     { $set: { organization: fallbackOrg._id } }
                 ).setOptions({ skipTenantScope: true });
             } else {
-                res.status(403).json({ error: { code: 'TENANT_REQUIRED', message: 'Your account is not assigned to an organization.' } });
-                return;
+                // No Organization documents exist in the database (e.g. Atlas M0 500-collection cap
+                // prevented creating `organizations`). Fall back to single-tenant legacy mode instead
+                // of locking out every user with 403 TENANT_REQUIRED.
+                legacySingleTenantBypass = true;
             }
         }
         if (account.role !== 'MASTER_ADMIN') {
@@ -125,7 +128,7 @@ const authenticate = async (req, res, next) => {
             {
                 organizationId: orgId,
                 role: account.role,
-                bypass: account.role === 'MASTER_ADMIN',
+                bypass: account.role === 'MASTER_ADMIN' || legacySingleTenantBypass,
             },
             () => next()
         );
