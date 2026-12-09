@@ -19,7 +19,7 @@ const connectDatabase = async () => {
     }
 
     try {
-        await mongoose_1.default.connect(uri);
+        await mongoose_1.default.connect(uri, { autoCreate: false });
         if (isAtlas) {
             console.log('☁️  Connected to MongoDB Atlas');
         } else {

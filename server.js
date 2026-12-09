@@ -41,7 +41,11 @@ const { runTenantBootstrapMigration } = require("./services/tenantMigrationServi
 const PORT = parseInt(process.env.PORT || '5000');
 async function startServer() {
     await (0, database_1.connectDatabase)();
-    await runTenantBootstrapMigration();
+    try {
+        await runTenantBootstrapMigration();
+    } catch (err) {
+        console.error('[tenant-migration] Non-fatal bootstrap error:', err.message);
+    }
     const server = app_1.default.listen(PORT, () => {
         console.log(`🚀 DutyLaunch HRMS Server running on port ${PORT}`);
         console.log(`📡 Environment: ${process.env.NODE_ENV || 'development'}`);

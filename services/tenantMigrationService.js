@@ -202,26 +202,34 @@ async function runTenantBootstrapMigration() {
     // 4. Ensure default payslip template exists for every org
     const allOrgs = await Organization.find({});
     for (const org of allOrgs) {
-      await ensureDefaultPayslipTemplate(org);
+      try {
+        await ensureDefaultPayslipTemplate(org);
+      } catch (err) {
+        console.warn(`[tenant-migration] Skipping default payslip template for ${org.companyName}:`, err.message);
+      }
     }
 
     // 5. Ensure at least one MASTER_ADMIN account exists for platform administration
-    const existingMaster = await User.findOne({ role: 'MASTER_ADMIN' }).setOptions({ skipTenantScope: true }).lean();
-    if (!existingMaster) {
-      const masterEmail = (process.env.MASTER_ADMIN_EMAIL || 'masteradmin@dutylaunch.com').toLowerCase();
-      const masterPassword = process.env.MASTER_ADMIN_PASSWORD || 'MasterAdmin@123456';
-      const emailClash = await User.findOne({ email: masterEmail }).setOptions({ skipTenantScope: true }).lean();
-      if (!emailClash) {
-        const hash = await bcrypt.hash(masterPassword, 12);
-        await User.create({
-          email: masterEmail,
-          password: hash,
-          role: 'MASTER_ADMIN',
-          organization: null,
-          isActive: true,
-        });
-        console.log(`[tenant-migration] Provisioned MASTER_ADMIN account: ${masterEmail}`);
+    try {
+      const existingMaster = await User.findOne({ role: 'MASTER_ADMIN' }).setOptions({ skipTenantScope: true }).lean();
+      if (!existingMaster) {
+        const masterEmail = (process.env.MASTER_ADMIN_EMAIL || 'masteradmin@dutylaunch.com').toLowerCase();
+        const masterPassword = process.env.MASTER_ADMIN_PASSWORD || 'MasterAdmin@123456';
+        const emailClash = await User.findOne({ email: masterEmail }).setOptions({ skipTenantScope: true }).lean();
+        if (!emailClash) {
+          const hash = await bcrypt.hash(masterPassword, 12);
+          await User.create({
+            email: masterEmail,
+            password: hash,
+            role: 'MASTER_ADMIN',
+            organization: null,
+            isActive: true,
+          });
+          console.log(`[tenant-migration] Provisioned MASTER_ADMIN account: ${masterEmail}`);
+        }
       }
+    } catch (err) {
+      console.warn('[tenant-migration] Skipping MASTER_ADMIN provisioning:', err.message);
     }
 
     return defaultOrg;
