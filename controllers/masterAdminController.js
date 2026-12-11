@@ -90,7 +90,7 @@ const getAnalytics = async (req, res, next) => {
       const dayAgo = new Date(now.getTime() - 24 * 60 * 60 * 1000);
       const monthAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
 
-      const [orgs, totalUsers, totalEmployees, dauCount, mauCount, recentLogs, platformDoc] = await Promise.all([
+      const [orgs, totalUsers, totalEmployees, dauCount, mauCount, recentLogs, platformDoc, orgUsageAgg] = await Promise.all([
         Organization.find({}).sort({ createdAt: -1 }).lean(),
         User.countDocuments({ role: { $ne: 'MASTER_ADMIN' } }).setOptions({ skipTenantScope: true }),
         Employee.countDocuments({ isArchived: { $ne: true } }).setOptions({ skipTenantScope: true }),
@@ -98,7 +98,27 @@ const getAnalytics = async (req, res, next) => {
         User.countDocuments({ role: { $ne: 'MASTER_ADMIN' }, lastLogin: { $gte: monthAgo } }).setOptions({ skipTenantScope: true }),
         AuditLog.find({}).sort({ createdAt: -1 }).limit(15).setOptions({ skipTenantScope: true }).lean(),
         getOrCreatePlatformSettings(),
+        AuditLog.aggregate([
+          { $match: { organization: { $ne: null } } },
+          {
+            $group: {
+              _id: '$organization',
+              totalLogins: { $sum: { $cond: [{ $eq: ['$action', 'LOGIN'] }, 1, 0] } },
+              failedLogins: { $sum: { $cond: [{ $in: ['$action', ['LOGIN_FAILED', 'LOGIN_DENIED', 'LOGIN_FAILED_LOCKED']] }, 1, 0] } },
+              changesCount: {
+                $sum: {
+                  $cond: [{ $in: ['$action', ['LOGIN', 'LOGOUT', 'LOGIN_FAILED', 'LOGIN_DENIED', 'LOGIN_FAILED_LOCKED']] }, 0, 1],
+                },
+              },
+              lastLoginAt: { $max: { $cond: [{ $eq: ['$action', 'LOGIN'] }, '$createdAt', null] } },
+              lastActivityAt: { $max: '$createdAt' },
+            },
+          },
+        ]).option({ skipTenantScope: true }),
       ]);
+
+      const usageMap = new Map(orgUsageAgg.map((u) => [String(u._id), u]));
+      const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
 
       const { catalogMap, gstRatePct, whiteLabelPriceInr, activeOffers } = getEffectiveCatalog(platformDoc);
 
@@ -123,6 +143,15 @@ const getAnalytics = async (req, res, next) => {
         const renewedAt = org.subscriptionRenewedAt || purchasedAt;
         const dueAt = org.subscriptionExpiresAt || new Date(new Date(renewedAt).getTime() + ((org.billingCycle === 'MONTHLY' ? 30 : 365) * 86400000));
         const daysUntilDue = Math.ceil((new Date(dueAt).getTime() - Date.now()) / 86400000);
+        const rawUsage = usageMap.get(String(org._id)) || {};
+        const lastAct = rawUsage.lastActivityAt || admin?.lastLogin || null;
+        let usageStatus = 'Never Used';
+        if (lastAct) {
+          const d = new Date(lastAct);
+          if (d >= dayAgo) usageStatus = 'Active Today';
+          else if (d >= sevenDaysAgo) usageStatus = 'Active 7d';
+          else usageStatus = 'Idle';
+        }
         return {
           ...org,
           subscriptionPurchasedAt: purchasedAt,
@@ -134,6 +163,14 @@ const getAnalytics = async (req, res, next) => {
           storageUsageBytes: stats.storageUsageBytes,
           subscriptionCost,
           adminUser: admin || null,
+          usageSummary: {
+            totalLogins: rawUsage.totalLogins || 0,
+            failedLogins: rawUsage.failedLogins || 0,
+            changesCount: rawUsage.changesCount || 0,
+            lastLoginAt: rawUsage.lastLoginAt || admin?.lastLogin || null,
+            lastActivityAt: lastAct,
+            usageStatus,
+          },
         };
       }));
 
@@ -848,6 +885,169 @@ const applyOrgCustomPricing = async (req, res, next) => {
   } catch (err) { next(err); }
 };
 
+async function safeCollectionCount(colName, orgOid) {
+  try {
+    return await mongoose.connection.db.collection(colName).countDocuments({ organization: orgOid });
+  } catch {
+    return 0;
+  }
+}
+
+const watchOrganization = async (req, res, next) => {
+  try {
+    await runWithoutTenant(async () => {
+      const { id } = req.params;
+      const org = await Organization.findById(id).lean();
+      if (!org) throw new AppError('Organization not found', 404, 'NOT_FOUND');
+      const oid = org._id;
+      const now = new Date();
+      const dayAgo = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+      const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+      const monthAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+
+      const authActions = ['LOGIN', 'LOGOUT', 'LOGIN_FAILED', 'LOGIN_DENIED', 'LOGIN_FAILED_LOCKED'];
+
+      const [
+        users,
+        loginAgg,
+        recentChanges,
+        recentLogins,
+        timeline,
+        employeesCount,
+        attendanceCount,
+        leaveCount,
+        payslipCount,
+        documentCount,
+        dailyReportCount,
+        leadCount,
+        assetCount,
+      ] = await Promise.all([
+        User.find({ organization: oid })
+          .select('email role isActive lastLogin lastLoginIp lastLoginUserAgent failedLoginAttempts createdAt')
+          .sort({ lastLogin: -1 })
+          .setOptions({ skipTenantScope: true })
+          .lean(),
+        AuditLog.aggregate([
+          { $match: { organization: oid } },
+          {
+            $group: {
+              _id: { email: '$userEmail', action: '$action' },
+              count: { $sum: 1 },
+              lastAt: { $max: '$createdAt' },
+            },
+          },
+        ]).option({ skipTenantScope: true }),
+        AuditLog.find({ organization: oid, action: { $nin: authActions } })
+          .sort({ createdAt: -1 })
+          .limit(35)
+          .setOptions({ skipTenantScope: true })
+          .lean(),
+        AuditLog.find({ organization: oid, action: { $in: authActions } })
+          .sort({ createdAt: -1 })
+          .limit(35)
+          .setOptions({ skipTenantScope: true })
+          .lean(),
+        AuditLog.find({ organization: oid })
+          .sort({ createdAt: -1 })
+          .limit(60)
+          .setOptions({ skipTenantScope: true })
+          .lean(),
+        safeCollectionCount('employees', oid),
+        safeCollectionCount('attendances', oid),
+        safeCollectionCount('leaverequests', oid),
+        safeCollectionCount('payslips', oid),
+        safeCollectionCount('employeedocuments', oid),
+        safeCollectionCount('dailyreports', oid),
+        safeCollectionCount('leads', oid),
+        safeCollectionCount('assets', oid),
+      ]);
+
+      const perUserCounts = new Map();
+      let totalLogins = 0;
+      let failedLogins = 0;
+      let totalChanges = 0;
+
+      for (const row of loginAgg) {
+        const email = (row._id?.email || '').toLowerCase();
+        const action = row._id?.action || '';
+        const count = row.count || 0;
+        if (!perUserCounts.has(email)) perUserCounts.set(email, { logins: 0, failed: 0, changes: 0 });
+        const entry = perUserCounts.get(email);
+        if (action === 'LOGIN') {
+          totalLogins += count;
+          entry.logins += count;
+        } else if (['LOGIN_FAILED', 'LOGIN_DENIED', 'LOGIN_FAILED_LOCKED'].includes(action)) {
+          failedLogins += count;
+          entry.failed += count;
+        } else if (action !== 'LOGOUT') {
+          totalChanges += count;
+          entry.changes += count;
+        }
+      }
+
+      const [logins24h, logins7d, logins30d] = await Promise.all([
+        AuditLog.countDocuments({ organization: oid, action: 'LOGIN', createdAt: { $gte: dayAgo } }).setOptions({ skipTenantScope: true }),
+        AuditLog.countDocuments({ organization: oid, action: 'LOGIN', createdAt: { $gte: weekAgo } }).setOptions({ skipTenantScope: true }),
+        AuditLog.countDocuments({ organization: oid, action: 'LOGIN', createdAt: { $gte: monthAgo } }).setOptions({ skipTenantScope: true }),
+      ]);
+
+      const userLogins = users.map((u) => {
+        const counts = perUserCounts.get((u.email || '').toLowerCase()) || { logins: 0, failed: 0, changes: 0 };
+        return {
+          ...u,
+          loginCount: counts.logins,
+          failedCount: counts.failed,
+          changesCount: counts.changes,
+        };
+      });
+
+      const lastActivityAt = timeline[0]?.createdAt || users.find((u) => u.lastLogin)?.lastLogin || null;
+      const lastLoginAt = recentLogins.find((l) => l.action === 'LOGIN')?.createdAt || users.find((u) => u.lastLogin)?.lastLogin || null;
+      let usageStatus = 'Never Used';
+      if (lastActivityAt) {
+        const d = new Date(lastActivityAt);
+        if (d >= dayAgo) usageStatus = 'Active Today';
+        else if (d >= weekAgo) usageStatus = 'Active 7d';
+        else usageStatus = 'Idle';
+      }
+
+      res.json({
+        data: {
+          organization: org,
+          summary: {
+            usageStatus,
+            isActivelyUsing: usageStatus === 'Active Today' || usageStatus === 'Active 7d',
+            totalLogins,
+            logins24h,
+            logins7d,
+            logins30d,
+            failedLogins,
+            totalChanges,
+            totalUsers: users.length,
+            activeUsers: users.filter((u) => u.isActive).length,
+            lastLoginAt,
+            lastActivityAt,
+          },
+          moduleUsage: {
+            employees: employeesCount,
+            attendance: attendanceCount,
+            leaves: leaveCount,
+            payslips: payslipCount,
+            documents: documentCount,
+            dailyReports: dailyReportCount,
+            leads: leadCount,
+            assets: assetCount,
+          },
+          userLogins,
+          recentChanges,
+          recentLogins,
+          timeline,
+        },
+      });
+    });
+  } catch (err) { next(err); }
+};
+
 module.exports = {
   getAnalytics,
   listOrganizations,
@@ -868,4 +1068,5 @@ module.exports = {
   toggleOffer,
   deleteOffer,
   applyOrgCustomPricing,
+  watchOrganization,
 };

@@ -461,6 +461,7 @@ router.get('/master/logs', authenticate, requireMasterAdmin(), masterAdminContro
 router.get('/master/server-status', authenticate, requireMasterAdmin(), masterAdminController.getServerStatus);
 router.post('/master/broadcast', authenticate, requireMasterAdmin(), masterAdminController.broadcastAnnouncement);
 router.get('/master/organizations/:id/backup', authenticate, requireMasterAdmin(), masterAdminController.backupOrganization);
+router.get('/master/organizations/:id/watch', authenticate, requireMasterAdmin(), masterAdminController.watchOrganization);
 router.post('/master/organizations/restore', authenticate, requireMasterAdmin(), masterAdminController.restoreOrganization);
 router.post('/master/maintenance', authenticate, requireMasterAdmin(), masterAdminController.toggleMaintenanceMode);
 router.get('/master/pricing', authenticate, requireMasterAdmin(), masterAdminController.getPricingCatalog);
